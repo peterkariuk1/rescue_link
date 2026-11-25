@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { User, Mail, Phone, ShieldCheck, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { httpsCallable } from 'firebase/functions';
+import { functions } from '../../../firebaseConfig.js';
 import { Logo } from '@/components/ui/Logo';
 
 export function RegisterPage() {
@@ -12,11 +14,20 @@ export function RegisterPage() {
     email: '',
     phone: '',
     professional_registration: '',
+    requested_hospital_id: '',
+    application_notes: '',
   });
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [role, setRole] = useState<'paramedic' | 'healthpartner'>('paramedic');
+  const [partners, setPartners] = useState<{ id: string; name: string; location: string }[]>([]);
+  const [partnerError, setPartnerError] = useState('');
+  useEffect(() => {
+    httpsCallable<void, { partners: { id: string; name: string; location: string }[] }>(functions, 'getSignupPartnerDirectory')(undefined)
+      .then((r) => setPartners(r.data.partners)).catch(() => setPartnerError('Partner directory is temporarily unavailable.'));
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,7 +41,8 @@ export function RegisterPage() {
       return;
     }
     setLoading(true);
-    const result = await register(form);
+    if (role === 'healthpartner' && !form.requested_hospital_id) { setError('Select the Health Partner you are applying to.'); setLoading(false); return; }
+    const result = await register({ ...form, role, password });
     setLoading(false);
     if (result.success) {
       navigate('/pending-approval');
@@ -46,7 +58,7 @@ export function RegisterPage() {
           <Logo size="md" />
         </div>
         <div className="card p-6">
-          <h2 className="text-2xl font-bold text-navy-950 text-center">Paramedic Registration</h2>
+          <h2 className="text-2xl font-bold text-navy-950 text-center">Create an Account</h2>
           <p className="text-sm text-navy-400 text-center mt-1">
             Create an account. A Super Admin will review your application before access is granted.
           </p>
@@ -59,6 +71,7 @@ export function RegisterPage() {
           )}
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+            <div><label className="label">Account type</label><select className="input" value={role} onChange={(e) => setRole(e.target.value as typeof role)}><option value="paramedic">Paramedic</option><option value="healthpartner">Health Partner</option></select></div>
             <div>
               <label className="label">Full name</label>
               <div className="relative">
@@ -73,6 +86,11 @@ export function RegisterPage() {
                 />
               </div>
             </div>
+            {role === 'healthpartner' && <>
+              <div><label className="label">Requested Health Partner</label><select className="input" value={form.requested_hospital_id || ''} onChange={(e) => setForm({ ...form, requested_hospital_id: e.target.value })} required><option value="">Select a partner</option>{partners.map((p) => <option key={p.id} value={p.id}>{p.name} — {p.location}</option>)}</select>{partnerError && <p className="text-xs text-red-600 mt-1">{partnerError}</p>}</div>
+              <div><label className="label">Identifier (optional)</label><input className="input" value={form.professional_registration} onChange={(e) => setForm({ ...form, professional_registration: e.target.value })} /></div>
+              <div><label className="label">Notes for reviewer (optional)</label><textarea className="input min-h-20" value={form.application_notes || ''} onChange={(e) => setForm({ ...form, application_notes: e.target.value })} maxLength={1000} /></div>
+            </>}
             <div>
               <label className="label">Email address</label>
               <div className="relative">
@@ -101,7 +119,7 @@ export function RegisterPage() {
                 />
               </div>
             </div>
-            <div>
+            {role === 'paramedic' && <div>
               <label className="label">Professional registration number</label>
               <div className="relative">
                 <ShieldCheck size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-navy-300" />
@@ -114,7 +132,7 @@ export function RegisterPage() {
                   required
                 />
               </div>
-            </div>
+            </div>}
             <div>
               <label className="label">Password</label>
               <input
@@ -169,7 +187,7 @@ export function PendingApprovalPage() {
           </div>
           <h2 className="text-2xl font-bold text-navy-950">Registration Successful</h2>
           <p className="text-sm text-navy-400 mt-2">
-            Your paramedic registration has been received and is now <span className="font-semibold text-amber-600">Pending Approval</span>.
+            Your application has been received and is now <span className="font-semibold text-amber-600">Pending Approval</span>.
           </p>
           <p className="text-sm text-navy-400 mt-3">
             A Super Admin will review your application. You will be able to sign in once approved. You may receive an email notification.
@@ -177,7 +195,7 @@ export function PendingApprovalPage() {
           <div className="mt-6 p-4 rounded-lg bg-navy-50/50 border border-navy-50">
             <p className="text-xs text-navy-500 text-left">
               <ShieldCheck size={14} className="inline mr-1.5" />
-              This is a simulated approval workflow. No real email will be sent in this demo.
+              You will be able to sign in after a Super Admin approves your application.
             </p>
           </div>
           <Link to="/login" className="btn-primary w-full btn-lg mt-6 inline-flex">

@@ -1,24 +1,28 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { Search } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
-import { mockService } from '@/services/mockService';
+import { subscribeActivity } from '@/services/adminFirebase';
+import type { ActivityLog } from '@/types';
 
 export function ActivityLogsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
+  const [allLogs, setLogs] = useState<ActivityLog[]>([]);
+  const [error, setError] = useState('');
+  useEffect(() => subscribeActivity(setLogs, (e) => setError(e.message)), []);
 
   const logs = useMemo(() => {
-    let list = mockService.getActivityLogs();
+    let list = allLogs;
     if (search) list = list.filter((l) => l.action.toLowerCase().includes(search.toLowerCase()) || l.description.toLowerCase().includes(search.toLowerCase()) || l.user.toLowerCase().includes(search.toLowerCase()));
     if (statusFilter) list = list.filter((l) => l.status === statusFilter);
     if (roleFilter) list = list.filter((l) => l.role === roleFilter);
     return list;
-  }, [search, statusFilter, roleFilter]);
+  }, [search, statusFilter, roleFilter, allLogs]);
 
-  const roleLabels: Record<string, string> = { super_admin: 'Super Admin', health_partner: 'Health Partner', paramedic: 'Paramedic' };
+  const roleLabels: Record<string, string> = { superadmin: 'Super Admin', healthpartner: 'Health Partner', paramedic: 'Paramedic' };
 
   return (
     <div>
@@ -36,8 +40,8 @@ export function ActivityLogsPage() {
           </div>
           <select className="input sm:w-40" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
             <option value="">All Roles</option>
-            <option value="super_admin">Super Admin</option>
-            <option value="health_partner">Health Partner</option>
+            <option value="superadmin">Super Admin</option>
+            <option value="healthpartner">Health Partner</option>
             <option value="paramedic">Paramedic</option>
           </select>
           <select className="input sm:w-40" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
@@ -51,6 +55,7 @@ export function ActivityLogsPage() {
       </Card>
 
       <Card>
+        {error && <p className="p-4 text-sm text-red-700">Unable to load audit logs: {error}</p>}
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
@@ -66,7 +71,7 @@ export function ActivityLogsPage() {
             <tbody>
               {logs.map((l) => (
                 <tr key={l.id} className="border-b border-navy-50/50 hover:bg-navy-50/30">
-                  <td className="px-4 py-3 text-sm font-medium text-navy-800">{l.user}</td>
+                  <td className="px-4 py-3 text-sm font-medium text-navy-800">{l.user || 'Unknown user'}</td>
                   <td className="px-4 py-3 text-sm text-navy-600">{roleLabels[l.role]}</td>
                   <td className="px-4 py-3 text-sm font-medium text-navy-700">{l.action}</td>
                   <td className="px-4 py-3 text-sm text-navy-500">{l.description}</td>

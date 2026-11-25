@@ -1,0 +1,5 @@
+{
+  "tileUrl": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  "nominatimUrl": "https://nominatim.openstreetmap.org",
+  "routingUrl": "https://router.project-osrm.org"
+}

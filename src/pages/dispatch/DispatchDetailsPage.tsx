@@ -1,40 +1,41 @@
 import { useState, useMemo } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, MapPin, Heart, Building2, Ambulance, Clock, Activity, Stethoscope } from 'lucide-react';
+import { useParams, Link } from 'react-router-dom';
+import { ArrowLeft, Building2, Ambulance, Clock, Activity, Stethoscope } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
-import { Card, CardBody, CardHeader, CardTitle } from '@/components/ui/Card';
+import { Card, CardBody } from '@/components/ui/Card';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { MapPlaceholder } from '@/components/ui/MapPlaceholder';
 import { useToast } from '@/components/ui/Toast';
-import { useAuth } from '@/context/AuthContext';
-import { mockService } from '@/services/mockService';
-import { triageCategories, caseStatusLabels } from '@/data/mockData';
+import { useDispatchCase, useDispatchHospitals } from '@/hooks/useDispatchData';
+import { DispatchDataState } from '@/components/dispatch/DispatchDataState';
+import { updateDispatchStatus } from '@/services/dispatchFirestore';
+import { getDispatchStatusOptions, triageCategories, caseStatusLabels } from '@/data/dispatchConstants';
 import type { CaseStatus } from '@/types';
 
 type Tab = 'overview' | 'patient' | 'vitals' | 'location' | 'hospital' | 'ambulance' | 'timeline' | 'activity';
 
 export function DispatchDetailsPage() {
   const { caseId } = useParams<{ caseId: string }>();
-  const navigate = useNavigate();
-  const { user } = useAuth();
   const { toast } = useToast();
   const [tab, setTab] = useState<Tab>('overview');
-  const [refresh, setRefresh] = useState(0);
-
-  const emergencyCase = caseId ? mockService.getEmergencyCaseById(caseId) : undefined;
+  const liveCase = useDispatchCase(caseId);
+  const hospitals = useDispatchHospitals();
+  const emergencyCase = liveCase.data;
 
   const statusOptions = useMemo(() => {
     if (!emergencyCase) return [];
-    return mockService.getCaseStatusOptions(emergencyCase.status);
-  }, [emergencyCase, refresh]);
+    return getDispatchStatusOptions(emergencyCase.status);
+  }, [emergencyCase]);
+
+  if (liveCase.loading || hospitals.loading || liveCase.error || hospitals.error) return <DispatchDataState loading={liveCase.loading || hospitals.loading} error={liveCase.error || hospitals.error} retry={() => { liveCase.retry(); hospitals.retry(); }} />;
 
   if (!emergencyCase) {
     return <div><PageHeader title="Case Not Found" /><Card><CardBody><p className="text-sm text-navy-400 text-center py-8">Emergency case not found.</p></CardBody></Card></div>;
   }
 
   const triage = triageCategories.find((t) => t.id === emergencyCase.triage_category);
-  const hospital = emergencyCase.assigned_hospital_id ? mockService.getHospitalById(emergencyCase.assigned_hospital_id) : null;
+  const hospital = hospitals.data.find((item) => item.id === emergencyCase.assigned_hospital_id) || null;
   const ambulance = hospital?.ambulances.find((a) => a.id === emergencyCase.assigned_ambulance_id);
 
   const tabs: { id: Tab; label: string }[] = [
@@ -48,12 +49,9 @@ export function DispatchDetailsPage() {
     { id: 'activity', label: 'Activity Log' },
   ];
 
-  const handleStatusUpdate = (status: CaseStatus) => {
-    mockService.updateEmergencyCase(emergencyCase.id, { status });
-    mockService.addTimelineEvent(emergencyCase.id, caseStatusLabels[status], `Status updated to ${caseStatusLabels[status]}.`);
-    mockService.addActivityLog({ user: user?.full_name || 'Unknown', role: 'paramedic', action: 'Case Status Updated', description: `Updated case ${emergencyCase.case_reference} to ${caseStatusLabels[status]}.`, status: 'info' });
-    toast('success', `Case status updated to ${caseStatusLabels[status]}.`);
-    setRefresh((r) => r + 1);
+  const handleStatusUpdate = async (status: CaseStatus) => {
+    try { await updateDispatchStatus(emergencyCase.id, status); toast('success', `Case status updated to ${caseStatusLabels[status]}.`); }
+    catch (cause) { toast('error', cause instanceof Error ? cause.message : 'Case status could not be updated.'); }
   };
 
   return (
@@ -72,7 +70,7 @@ export function DispatchDetailsPage() {
             {statusOptions.length > 0 && (
               <div className="flex items-center gap-2">
                 {statusOptions.map((opt) => (
-                  <Button key={opt.value} size="sm" variant={opt.value === 'cancelled' ? 'danger' : 'primary'} onClick={() => handleStatusUpdate(opt.value)}>
+                  <Button key={opt.value} size="sm" variant={opt.value === 'cancelled' ? 'danger' : 'primary'} onClick={() => void handleStatusUpdate(opt.value)}>
                     {opt.label}
                   </Button>
                 ))}
@@ -188,13 +186,13 @@ export function DispatchDetailsPage() {
       {tab === 'activity' && (
         <Card><CardBody className="p-0">
           <div className="divide-y divide-navy-50/50">
-            {mockService.getActivityLogs().filter((a) => a.description.includes(emergencyCase.case_reference) || a.description.includes(emergencyCase.case_reference.split('-').slice(-1)[0])).slice(0, 10).map((a) => (
+            {[...emergencyCase.timeline].reverse().map((a) => (
               <div key={a.id} className="flex items-start gap-3 p-4">
                 <div className="w-8 h-8 rounded-lg bg-navy-50 flex items-center justify-center shrink-0"><Activity size={14} className="text-navy-500" /></div>
-                <div><p className="text-sm font-medium text-navy-800">{a.action}</p><p className="text-xs text-navy-400">{a.description}</p><p className="text-[10px] text-navy-300 mt-0.5">{new Date(a.timestamp).toLocaleString()}</p></div>
+                <div><p className="text-sm font-medium text-navy-800">{a.event}</p><p className="text-xs text-navy-400">{a.description}</p><p className="text-[10px] text-navy-300 mt-0.5">{new Date(a.timestamp).toLocaleString()}</p></div>
               </div>
             ))}
-            {mockService.getActivityLogs().filter((a) => a.description.includes(emergencyCase.case_reference)).length === 0 && <p className="p-4 text-sm text-navy-400 text-center">No activity logged.</p>}
+            {emergencyCase.timeline.length === 0 && <p className="p-4 text-sm text-navy-400 text-center">No activity logged.</p>}
           </div>
         </CardBody></Card>
       )}

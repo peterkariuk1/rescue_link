@@ -1,23 +1,26 @@
 import { useState, useMemo } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { Search, Eye, Clock, Siren } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
-import { mockService } from '@/services/mockService';
-import { triageCategories } from '@/data/mockData';
+import { triageCategories } from '@/data/dispatchConstants';
+import { useDispatchCases, useDispatchHospitals } from '@/hooks/useDispatchData';
+import { DispatchDataState } from '@/components/dispatch/DispatchDataState';
 
 export function ActiveDispatchesPage() {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const liveCases = useDispatchCases();
+  const hospitals = useDispatchHospitals();
 
   const cases = useMemo(() => {
-    let list = mockService.getEmergencyCases().filter((c) => !['completed', 'cancelled'].includes(c.status));
+    let list = liveCases.data.filter((c) => !['completed', 'cancelled'].includes(c.status));
     if (search) list = list.filter((c) => c.case_reference.toLowerCase().includes(search.toLowerCase()));
     if (statusFilter) list = list.filter((c) => c.status === statusFilter);
     return list;
-  }, [search, statusFilter]);
+  }, [liveCases.data, search, statusFilter]);
 
   const elapsed = (time: string) => {
     const diff = Date.now() - new Date(time).getTime();
@@ -51,7 +54,7 @@ export function ActiveDispatchesPage() {
         </div>
       </Card>
 
-      <Card>
+      {(liveCases.loading || hospitals.loading || liveCases.error || hospitals.error) ? <DispatchDataState loading={liveCases.loading || hospitals.loading} error={liveCases.error || hospitals.error} retry={() => { liveCases.retry(); hospitals.retry(); }} /> : <Card>
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
@@ -70,10 +73,10 @@ export function ActiveDispatchesPage() {
             <tbody>
               {cases.map((c) => {
                 const triage = triageCategories.find((t) => t.id === c.triage_category);
-                const hospital = c.assigned_hospital_id ? mockService.getHospitalById(c.assigned_hospital_id) : null;
+                const hospital = hospitals.data.find((item) => item.id === c.assigned_hospital_id);
                 const ambulance = hospital?.ambulances.find((a) => a.id === c.assigned_ambulance_id);
                 return (
-                  <tr key={c.id} className="border-b border-navy-50/50 hover:bg-navy-50/30 cursor-pointer" onClick={() => navigate(`/dispatch/cases/${c.id}`)}>
+                  <tr key={c.id} className="border-b border-navy-50/50 hover:bg-navy-50/30 cursor-pointer" onClick={() => navigate(`/dispatch/active/${c.id}`)}>
                     <td className="px-4 py-3 text-sm font-medium text-navy-800 flex items-center gap-2">
                       {triage?.priority === 1 && <Siren size={14} className="text-triage-red animate-pulse" />}
                       {c.case_reference}
@@ -93,7 +96,7 @@ export function ActiveDispatchesPage() {
             </tbody>
           </table>
         </div>
-      </Card>
+      </Card>}
     </div>
   );
 }

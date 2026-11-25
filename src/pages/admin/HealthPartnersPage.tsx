@@ -1,15 +1,15 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Search, Plus, Eye, Pencil, Ban, RotateCcw, Trash2 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
-import { Badge, StatusBadge } from '@/components/ui/Badge';
+import { StatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Input, Select } from '@/components/ui/Input';
 import { ConfirmDialog } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
-import { mockService } from '@/services/mockService';
-import type { Hospital, HospitalLevel } from '@/types';
+import { createHealthPartner, manageHealthPartner, subscribeHospitals, subscribeUsers } from '@/services/adminFirebase';
+import type { Hospital, HospitalLevel, User } from '@/types';
 
 export function HealthPartnersPage() {
   const navigate = useNavigate();
@@ -22,10 +22,12 @@ export function HealthPartnersPage() {
   const [confirmDelete, setConfirmDelete] = useState<Hospital | null>(null);
   const [confirmSuspend, setConfirmSuspend] = useState<Hospital | null>(null);
   const [confirmResume, setConfirmResume] = useState<Hospital | null>(null);
-  const [refresh, setRefresh] = useState(0);
+  const [partnerRecords, setPartnerRecords] = useState<Hospital[]>([]);
+  const [pageError, setPageError] = useState('');
+  useEffect(() => subscribeHospitals(setPartnerRecords, (e) => setPageError(e.message)), []);
 
   const hospitals = useMemo(() => {
-    let list = mockService.getHospitals();
+    let list = partnerRecords.filter((h) => !(h as Hospital & { deleted?: boolean }).deleted);
     if (search) list = list.filter((h) => h.name.toLowerCase().includes(search.toLowerCase()));
     if (levelFilter) list = list.filter((h) => h.level === Number(levelFilter));
     if (statusFilter) list = list.filter((h) => h.partner_status === statusFilter);
@@ -38,7 +40,7 @@ export function HealthPartnersPage() {
         : String(bv).localeCompare(String(av));
     });
     return list;
-  }, [search, levelFilter, statusFilter, sortKey, sortDir, refresh]);
+  }, [search, levelFilter, statusFilter, sortKey, sortDir, partnerRecords]);
 
   const handleSort = (key: string) => {
     if (sortKey === key) {
@@ -50,24 +52,15 @@ export function HealthPartnersPage() {
   };
 
   const handleSuspend = (h: Hospital) => {
-    mockService.updateHospitalStatus(h.id, 'suspended');
-    mockService.addActivityLog({ user: 'Amara Okonkwo', role: 'super_admin', action: 'Hospital Suspended', description: `Suspended ${h.name}.`, status: 'warning' });
-    toast('success', `${h.name} has been suspended.`);
-    setRefresh((r) => r + 1);
+    void manageHealthPartner(h.id, 'suspend').then(() => toast('success', `${h.name} has been suspended.`)).catch((e) => toast('error', e.message || 'Unable to suspend partner.'));
   };
 
   const handleResume = (h: Hospital) => {
-    mockService.updateHospitalStatus(h.id, 'active');
-    mockService.addActivityLog({ user: 'Amara Okonkwo', role: 'super_admin', action: 'Hospital Resumed', description: `Resumed ${h.name}.`, status: 'success' });
-    toast('success', `${h.name} has been resumed.`);
-    setRefresh((r) => r + 1);
+    void manageHealthPartner(h.id, 'restore').then(() => toast('success', `${h.name} has been resumed.`)).catch((e) => toast('error', e.message || 'Unable to restore partner.'));
   };
 
   const handleDelete = (h: Hospital) => {
-    mockService.deleteHospital(h.id);
-    mockService.addActivityLog({ user: 'Amara Okonkwo', role: 'super_admin', action: 'Hospital Deleted', description: `Deleted ${h.name}.`, status: 'error' });
-    toast('success', `${h.name} has been permanently deleted.`);
-    setRefresh((r) => r + 1);
+    void manageHealthPartner(h.id, 'delete').then(() => toast('success', `${h.name} has been archived.`)).catch((e) => toast('error', e.message || 'Unable to archive partner.'));
   };
 
   return (
@@ -78,6 +71,7 @@ export function HealthPartnersPage() {
         breadcrumbs={[{ label: 'Super Admin' }, { label: 'Health Partners' }]}
         actions={<Link to="/admin/hospitals/new" className="btn-primary"><Plus size={16} /> Add Health Partner</Link>}
       />
+      {pageError && <p className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">Unable to load partners: {pageError}</p>}
 
       <Card className="mb-4">
         <div className="p-4 flex flex-col sm:flex-row gap-3">
@@ -172,8 +166,8 @@ export function HealthPartnersPage() {
         onClose={() => setConfirmDelete(null)}
         onConfirm={() => confirmDelete && handleDelete(confirmDelete)}
         title="Delete Health Partner"
-        message={`Are you sure you want to permanently delete ${confirmDelete?.name}? This action cannot be undone and all associated data will be lost.`}
-        confirmLabel="Delete"
+        message={`Archive ${confirmDelete?.name}? Its history will remain preserved, while its administrator access is suspended.`}
+        confirmLabel="Archive"
       />
     </div>
   );
@@ -189,14 +183,17 @@ export function AddHealthPartnerPage() {
     longitude: '',
     location: '',
     max_bed_capacity: '',
-    admin_name: '',
-    admin_email: '',
+    admin_id: '',
   });
+  const [eligibleAdmins, setEligibleAdmins] = useState<User[]>([]);
+  const [loadError, setLoadError] = useState('');
+  useEffect(() => subscribeUsers((users) => setEligibleAdmins(users.filter((u) => u.role === 'healthpartner' && u.status === 'approved' && !u.hospital_id)), (e) => setLoadError(e.message)), []);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const validate = () => {
     const e: Record<string, string> = {};
     if (!form.name.trim()) e.name = 'Hospital name is required';
+    if (!form.admin_id) e.admin_id = 'Select an approved, unassigned Health Partner administrator.';
     if (!form.level) e.level = 'Hospital level is required';
     const lat = parseFloat(form.latitude);
     const lon = parseFloat(form.longitude);
@@ -209,23 +206,22 @@ export function AddHealthPartnerPage() {
     return Object.keys(e).length === 0;
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!validate()) return;
-    const hospital = mockService.addHospital({
+    try {
+    await createHealthPartner({
       name: form.name,
       level: Number(form.level) as HospitalLevel,
       latitude: parseFloat(form.latitude),
       longitude: parseFloat(form.longitude),
       location: form.location,
       max_bed_capacity: parseInt(form.max_bed_capacity),
+      adminUid: form.admin_id,
     });
-    mockService.addActivityLog({
-      user: 'Amara Okonkwo', role: 'super_admin', action: 'Hospital Registered',
-      description: `Registered ${hospital.name} as health partner.`, status: 'success',
-    });
-    toast('success', `${hospital.name} has been registered as a health partner.`);
+    toast('success', `${form.name} has been registered as a health partner.`);
     navigate('/admin/hospitals');
+    } catch (error) { toast('error', error instanceof Error ? error.message : 'Unable to register partner.'); }
   };
 
   return (
@@ -251,11 +247,10 @@ export function AddHealthPartnerPage() {
           </div>
           <Input label="Location (City, Country)" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} error={errors.location} placeholder="e.g. Nairobi, Kenya" />
           <div className="pt-4 border-t border-navy-50">
-            <p className="text-sm font-semibold text-navy-800 mb-3">Health Partner Administrator (Optional)</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Input label="Admin Name" value={form.admin_name} onChange={(e) => setForm({ ...form, admin_name: e.target.value })} placeholder="Dr. Jane Doe" />
-              <Input label="Admin Email" type="email" value={form.admin_email} onChange={(e) => setForm({ ...form, admin_email: e.target.value })} placeholder="admin@hospital.health" />
-            </div>
+            <p className="text-sm font-semibold text-navy-800 mb-3">Health Partner Administrator <span className="text-red-500">*</span></p>
+            <label className="label">Approved, unassigned Health Partner account</label>
+            <select className="input" value={form.admin_id} onChange={(e) => setForm({ ...form, admin_id: e.target.value })} required><option value="">Select an administrator</option>{eligibleAdmins.map((u) => <option key={u.id} value={u.id}>{u.full_name} · {u.email}</option>)}</select>
+            {errors.admin_id && <p className="text-xs text-red-600">{errors.admin_id}</p>}{loadError && <p className="text-xs text-red-600">Unable to load users: {loadError}</p>}
           </div>
           <div className="flex items-center justify-end gap-3 pt-4">
             <Button variant="secondary" onClick={() => navigate('/admin/hospitals')}>Cancel</Button>

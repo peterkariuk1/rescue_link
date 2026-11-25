@@ -1,0 +1,37 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function approved() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && profile().status == 'approved' && profile().deleted != true; }
+    function superadmin() { return approved() && profile().role == 'superadmin'; }
+    function partnerUser() { return approved() && profile().role == 'healthpartner'; }
+    function paramedic() { return approved() && profile().role == 'paramedic'; }
+
+    match /users/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || superadmin());
+      allow list: if superadmin();
+      allow create, update, delete: if false;
+    }
+    match /activityLogs/{id} {
+      allow read: if superadmin();
+      allow write: if false;
+    }
+    match /hospitals/{hospitalId} {
+      allow read: if superadmin() || paramedic() || (partnerUser() && profile().hospital_id == hospitalId);
+      allow update: if partnerUser() && profile().hospital_id == hospitalId
+        && request.resource.data.admin_id == resource.data.admin_id
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['available_beds', 'services', 'ambulances']);
+      allow create, delete: if false;
+    }
+    match /emergencyCases/{caseId} {
+      allow read: if superadmin() || paramedic() || (partnerUser() && resource.data.assigned_hospital_id == profile().hospital_id);
+      allow create: if paramedic();
+      allow update: if paramedic();
+      allow delete: if false;
+    }
+    match /{collection}/{docId} {
+      allow read, write: if false;
+    }
+  }
+}

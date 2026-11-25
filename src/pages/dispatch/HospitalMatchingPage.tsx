@@ -1,37 +1,41 @@
 import { useState, useMemo } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { MapPin, Building2, BedDouble, Ambulance, Check, X, AlertCircle, ArrowLeft, GitCompare } from 'lucide-react';
+import { MapPin, BedDouble, Ambulance, Check, X, AlertCircle, ArrowLeft, GitCompare } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
-import { Card, CardBody, CardHeader, CardTitle } from '@/components/ui/Card';
-import { Badge, StatusBadge } from '@/components/ui/Badge';
+import { Card, CardBody } from '@/components/ui/Card';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { MapPlaceholder } from '@/components/ui/MapPlaceholder';
 import { useToast } from '@/components/ui/Toast';
-import { useAuth } from '@/context/AuthContext';
-import { mockService } from '@/services/mockService';
-import { triageCategories } from '@/data/mockData';
+import { useDispatchCase, useDispatchHospitals } from '@/hooks/useDispatchData';
+import { DispatchDataState } from '@/components/dispatch/DispatchDataState';
+import { updateDispatchCase } from '@/services/dispatchFirestore';
+import { matchHospitals } from '@/services/hospitalMatching';
+import { triageCategories } from '@/data/dispatchConstants';
 import type { HospitalMatch } from '@/types';
 
 export function HospitalMatchingPage() {
   const { caseId } = useParams<{ caseId: string }>();
   const navigate = useNavigate();
-  const { user } = useAuth();
   const { toast } = useToast();
-  const [refresh, setRefresh] = useState(0);
   const [selectedForCompare, setSelectedForCompare] = useState<string[]>([]);
-
-  const emergencyCase = caseId ? mockService.getEmergencyCaseById(caseId) : undefined;
+  const liveCase = useDispatchCase(caseId);
+  const hospitals = useDispatchHospitals();
+  const emergencyCase = liveCase.data;
 
   const matches = useMemo<HospitalMatch[]>(() => {
     if (!emergencyCase) return [];
     const triage = triageCategories.find((t) => t.id === emergencyCase.triage_category);
-    return mockService.matchHospitals(
+    return matchHospitals(
+      hospitals.data,
       emergencyCase.patient_latitude,
       emergencyCase.patient_longitude,
-      (triage?.id || 'yellow_amber') as never,
-      []
+      triage?.id || 'yellow_amber',
+      emergencyCase.required_services || []
     );
-  }, [emergencyCase, refresh]);
+  }, [emergencyCase, hospitals.data]);
+
+  if (liveCase.loading || hospitals.loading || liveCase.error || hospitals.error) return <DispatchDataState loading={liveCase.loading || hospitals.loading} error={liveCase.error || hospitals.error} retry={() => { liveCase.retry(); hospitals.retry(); }} />;
 
   if (!emergencyCase) {
     return <div><PageHeader title="Case Not Found" /><Card><CardBody><p className="text-sm text-navy-400 text-center py-8">Emergency case not found.</p></CardBody></Card></div>;
@@ -39,14 +43,12 @@ export function HospitalMatchingPage() {
 
   const triage = triageCategories.find((t) => t.id === emergencyCase.triage_category);
 
-  const handleSelectHospital = (match: HospitalMatch) => {
-    mockService.updateEmergencyCase(emergencyCase.id, {
-      status: 'awaiting_confirmation',
-      assigned_hospital_id: match.hospital.id,
-    });
-    mockService.addTimelineEvent(emergencyCase.id, 'Hospital Matching', `Selected ${match.hospital.name} for confirmation.`);
-    toast('success', `${match.hospital.name} selected. Please confirm your selection.`);
-    navigate(`/dispatch/confirm/${emergencyCase.id}`);
+  const handleSelectHospital = async (match: HospitalMatch) => {
+    try {
+      await updateDispatchCase(emergencyCase.id, { status: 'awaiting_confirmation', assigned_hospital_id: match.hospital.id }, { event: 'Hospital Matching', description: `Selected ${match.hospital.name} for confirmation.` });
+      toast('success', `${match.hospital.name} selected. Please confirm your selection.`);
+      navigate(`/dispatch/confirm/${emergencyCase.id}`);
+    } catch (cause) { toast('error', cause instanceof Error ? cause.message : 'Hospital selection could not be saved.'); }
   };
 
   const toggleCompare = (id: string) => {
@@ -156,7 +158,7 @@ export function HospitalMatchingPage() {
                     <span className="text-navy-600">Compare</span>
                   </label>
                   <Button
-                    onClick={() => handleSelectHospital(match)}
+                    onClick={() => void handleSelectHospital(match)}
                     disabled={!match.is_suitable}
                     className="flex-1"
                   >
@@ -172,7 +174,7 @@ export function HospitalMatchingPage() {
 
       <div className="mt-4 p-4 rounded-lg bg-navy-50/30 text-xs text-navy-500">
         <AlertCircle size={14} className="inline mr-1.5" />
-        Matching results are based on mock configurable rules (distance, triage level, bed/service availability). This system supports clinical decision-making and does not replace professional emergency medical judgment.
+        Matching results are calculated from current hospital records and the existing configured scoring rules (distance, triage level, bed/service availability). This system supports clinical decision-making and does not replace professional emergency medical judgment.
       </div>
     </div>
   );

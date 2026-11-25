@@ -1,4 +1,5 @@
 import { mockUsers, mockHospitals, mockEmergencyCases, mockNotifications, mockActivityLogs } from '@/data/mockData';
+import { matchHospitals as calculateHospitalMatches } from '@/services/hospitalMatching';
 import type {
   User,
   Hospital,
@@ -15,69 +16,17 @@ import type {
   HospitalLevel,
 } from '@/types';
 
-function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-let users = [...mockUsers];
 let hospitals = [...mockHospitals];
+const users = [...mockUsers];
 let emergencyCases = [...mockEmergencyCases];
 let notifications = [...mockNotifications];
 let activityLogs = [...mockActivityLogs];
 
 export const mockService = {
-  // Auth
-  async login(email: string, _password: string): Promise<User | null> {
-    const user = users.find((u) => u.email.toLowerCase() === email.toLowerCase());
-    return user || null;
-  },
-  async registerParamedic(data: {
-    full_name: string;
-    email: string;
-    phone: string;
-    professional_registration: string;
-  }): Promise<User> {
-    const newUser: User = {
-      id: `u-param-${Date.now()}`,
-      full_name: data.full_name,
-      email: data.email,
-      phone: data.phone,
-      role: 'paramedic',
-      status: 'pending',
-      professional_registration: data.professional_registration,
-      registration_date: new Date().toISOString(),
-      avatar_color: '#5B65DC',
-    };
-    users = [...users, newUser];
-    return newUser;
-  },
-
-  // Users
-  getUsers() {
-    return [...users];
-  },
-  getParamedics() {
-    return users.filter((u) => u.role === 'paramedic');
-  },
-  getPendingParamedics() {
-    return users.filter((u) => u.role === 'paramedic' && u.status === 'pending');
-  },
-  updateUserStatus(userId: string, status: User['status']): void {
-    users = users.map((u) => (u.id === userId ? { ...u, status } : u));
-  },
-  getUserById(id: string): User | undefined {
-    return users.find((u) => u.id === id);
-  },
+  // Retained for the existing Health Partner profile view; authentication and approvals use Firebase.
   getUserByHospitalId(hospitalId: string): User | undefined {
     return users.find((u) => u.hospital_id === hospitalId);
   },
-
   // Hospitals
   getHospitals(): Hospital[] {
     return [...hospitals];
@@ -236,6 +185,7 @@ export const mockService = {
       additional_notes: data.additional_notes,
       triage_category: data.triage_category || 'yellow_amber',
       priority_level: data.priority_level || 3,
+      required_services: data.required_services || [],
       triage_notes: data.triage_notes,
       triage_timestamp: data.triage_timestamp || now,
       patient_latitude: data.patient_latitude || 0,
@@ -253,6 +203,38 @@ export const mockService = {
     };
     emergencyCases = [newCase, ...emergencyCases];
     return newCase;
+  },
+  startEmergencyDispatch(data: Partial<EmergencyCase>, hospitalId: string, dispatcherName: string): EmergencyCase {
+    const hospital = hospitals.find((item) => item.id === hospitalId && item.partner_status === 'active');
+    const hasCoordinates = Number.isFinite(data.patient_latitude) && Number.isFinite(data.patient_longitude)
+      && Math.abs(data.patient_latitude ?? 91) <= 90 && Math.abs(data.patient_longitude ?? 181) <= 180;
+    if (!hasCoordinates) throw new Error('A valid patient location is required to start this trip.');
+    if (!hospital) throw new Error('The selected hospital is no longer available.');
+    const match = calculateHospitalMatches(
+      hospitals,
+      data.patient_latitude!,
+      data.patient_longitude!,
+      data.triage_category || 'yellow_amber',
+      data.required_services || [],
+    ).find((candidate) => candidate.hospital.id === hospitalId);
+    if (!match?.is_suitable) throw new Error('The selected hospital no longer meets the recorded matching criteria.');
+
+    const created = this.createEmergencyCase({
+      ...data,
+      assigned_hospital_id: hospital.id,
+      status: 'hospital_confirmed',
+    });
+    this.addTimelineEvent(created.id, 'Hospital Confirmed', `${hospital.name} selected for this case.`);
+    this.updateEmergencyCase(created.id, { status: 'dispatched' });
+    this.addTimelineEvent(created.id, 'Dispatched', 'Trip started toward the selected hospital.');
+    this.addActivityLog({
+      user: dispatcherName,
+      role: 'paramedic',
+      action: 'Emergency Dispatch Started',
+      description: `Started case ${created.case_reference} to ${hospital.name}.`,
+      status: 'success',
+    });
+    return this.getEmergencyCaseById(created.id)!;
   },
   updateEmergencyCase(id: string, data: Partial<EmergencyCase>): void {
     emergencyCases = emergencyCases.map((c) =>
@@ -278,56 +260,7 @@ export const mockService = {
     triage: TriageCategory,
     requiredServices: string[] = []
   ): HospitalMatch[] {
-    const activeHospitals = hospitals.filter((h) => h.partner_status === 'active');
-    return activeHospitals
-      .map((h) => {
-        const distance = haversineDistance(patientLat, patientLon, h.latitude, h.longitude);
-        const speed = 30;
-        const travelMin = (distance / speed) * 60;
-        const travelTime = travelMin < 60 ? `${Math.round(travelMin)} min` : `${Math.floor(travelMin / 60)}h ${Math.round(travelMin % 60)}min`;
-        const availableAmbulances = h.ambulances.filter((a) => a.status === 'available').length;
-        const reasons: string[] = [];
-        let servicesAvailable = true;
-        if (requiredServices.length > 0) {
-          for (const req of requiredServices) {
-            const svc = h.services.find((s) => s.name.toLowerCase() === req.toLowerCase());
-            if (!svc) {
-              servicesAvailable = false;
-              reasons.push(`Missing service: ${req}`);
-            } else if (svc.status === 'suspended') {
-              servicesAvailable = false;
-              reasons.push(`Service unavailable: ${req}`);
-            }
-          }
-        }
-        let isSuitable = true;
-        if (h.available_beds === 0) {
-          isSuitable = false;
-          reasons.push('No beds available');
-        }
-        if (!servicesAvailable) {
-          isSuitable = false;
-        }
-        if (triage === 'pure_red' && h.level < 4) {
-          isSuitable = false;
-          reasons.push('Hospital level too low for Pure Red triage');
-        }
-        if (triage === 'orange_red' && h.level < 3) {
-          isSuitable = false;
-          reasons.push('Hospital level too low for Orange-Red triage');
-        }
-        return {
-          hospital: h,
-          distance_km: Math.round(distance * 10) / 10,
-          estimated_travel_time: travelTime,
-          required_services_available: servicesAvailable,
-          available_beds: h.available_beds,
-          ambulances_available: availableAmbulances,
-          is_suitable: isSuitable,
-          reasons,
-        };
-      })
-      .sort((a, b) => a.distance_km - b.distance_km);
+    return calculateHospitalMatches(hospitals, patientLat, patientLon, triage, requiredServices);
   },
 
   // Notifications
@@ -363,7 +296,7 @@ export const mockService = {
       assessment_in_progress: ['matching', 'cancelled'],
       matching: ['awaiting_confirmation', 'cancelled'],
       awaiting_confirmation: ['hospital_confirmed', 'matching', 'cancelled'],
-      hospital_confirmed: ['ambulance_assigned', 'cancelled'],
+      hospital_confirmed: ['ambulance_assigned', 'dispatched', 'cancelled'],
       ambulance_assigned: ['dispatched', 'cancelled'],
       dispatched: ['in_transit', 'cancelled'],
       in_transit: ['arrived', 'cancelled'],

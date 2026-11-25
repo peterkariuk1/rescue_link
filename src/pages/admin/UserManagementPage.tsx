@@ -1,11 +1,11 @@
-import { useState, useMemo } from 'react';
-import { Search, Eye, Ban, RotateCcw } from 'lucide-react';
+import { useState, useMemo, useEffect } from 'react';
+import { Search, Eye, Ban, RotateCcw, Trash2 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Modal, ConfirmDialog } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
-import { mockService } from '@/services/mockService';
+import { deleteUserAccount, manageUser, subscribeActivity, subscribeUsers } from '@/services/adminFirebase';
 import { useAuth } from '@/context/AuthContext';
 import type { User } from '@/types';
 
@@ -17,29 +17,35 @@ export function UserManagementPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [confirmAction, setConfirmAction] = useState<{ user: User; action: string } | null>(null);
-  const [refresh, setRefresh] = useState(0);
+  const [allUsers, setAllUsers] = useState<User[]>([]);
+  const [logs, setLogs] = useState<import('@/types').ActivityLog[]>([]);
+  const [error, setError] = useState('');
+  useEffect(() => subscribeUsers(setAllUsers, (e) => setError(e.message)), []);
+  useEffect(() => subscribeActivity(setLogs, (e) => setError(e.message)), []);
 
   const users = useMemo(() => {
-    let list = mockService.getUsers();
+    let list = allUsers.filter((u) => !u.deleted);
     if (search) list = list.filter((u) => u.full_name.toLowerCase().includes(search.toLowerCase()) || u.email.toLowerCase().includes(search.toLowerCase()));
     if (roleFilter) list = list.filter((u) => u.role === roleFilter);
     if (statusFilter) list = list.filter((u) => u.status === statusFilter);
     return list;
-  }, [search, roleFilter, statusFilter, refresh]);
+  }, [search, roleFilter, statusFilter, allUsers]);
 
-  const handleAction = (user: User, action: string) => {
+  const handleAction = async (user: User, action: string) => {
     if (user.id === currentUser?.id) {
       toast('error', 'You cannot modify your own account.');
       return;
     }
-    mockService.updateUserStatus(user.id, action === 'suspend' ? 'suspended' : 'approved');
-    toast('success', `${user.full_name} has been ${action === 'suspend' ? 'suspended' : 'resumed'}.`);
-    setRefresh((r) => r + 1);
-    setSelectedUser(null);
+    try {
+      if (action === 'delete') await deleteUserAccount(user.id);
+      else await manageUser(user.id, action === 'suspend' ? 'suspend' : 'restore');
+      toast('success', `${user.full_name} has been ${action === 'suspend' ? 'suspended' : action === 'delete' ? 'deleted' : 'restored'}.`);
+      setSelectedUser(null); setConfirmAction(null);
+    } catch (e) { toast('error', e instanceof Error ? e.message : 'Unable to update user.'); }
   };
 
   const roleLabels: Record<string, string> = {
-    super_admin: 'Super Admin', health_partner: 'Health Partner', paramedic: 'Paramedic',
+    superadmin: 'Super Admin', healthpartner: 'Health Partner', paramedic: 'Paramedic',
   };
 
   return (
@@ -58,8 +64,8 @@ export function UserManagementPage() {
           </div>
           <select className="input sm:w-40" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
             <option value="">All Roles</option>
-            <option value="super_admin">Super Admin</option>
-            <option value="health_partner">Health Partner</option>
+            <option value="superadmin">Super Admin</option>
+            <option value="healthpartner">Health Partner</option>
             <option value="paramedic">Paramedic</option>
           </select>
           <select className="input sm:w-40" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
@@ -73,6 +79,7 @@ export function UserManagementPage() {
       </Card>
 
       <Card>
+        {error && <p className="p-4 text-sm text-red-700">Unable to load users: {error}</p>}
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
@@ -108,6 +115,7 @@ export function UserManagementPage() {
                       {u.status === 'suspended' && u.id !== currentUser?.id && (
                         <button onClick={() => setConfirmAction({ user: u, action: 'resume' })} className="p-1.5 rounded text-green-600 hover:bg-green-50" title="Resume"><RotateCcw size={16} /></button>
                       )}
+                      {u.id !== currentUser?.id && <button onClick={() => setConfirmAction({ user: u, action: 'delete' })} className="p-1.5 rounded text-red-500 hover:bg-red-50" title="Delete"><Trash2 size={16} /></button>}
                     </div>
                   </td>
                 </tr>
@@ -135,6 +143,8 @@ export function UserManagementPage() {
               <div className="flex justify-between"><span className="text-sm text-navy-400">Status</span><Badge variant={selectedUser.status === 'approved' ? 'success' : 'warning'}>{selectedUser.status}</Badge></div>
               <div className="flex justify-between"><span className="text-sm text-navy-400">Registered</span><span className="text-sm text-navy-800">{new Date(selectedUser.registration_date).toLocaleDateString()}</span></div>
               {selectedUser.last_login && <div className="flex justify-between"><span className="text-sm text-navy-400">Last Login</span><span className="text-sm text-navy-800">{new Date(selectedUser.last_login).toLocaleString()}</span></div>}
+              <div><label className="label">Change role</label><select className="input" value={selectedUser.role} disabled={selectedUser.id === currentUser?.id} onChange={async (e) => { try { await manageUser(selectedUser.id, 'setRole', e.target.value as User['role']); toast('success', 'User role updated.'); } catch (err) { toast('error', err instanceof Error ? err.message : 'Unable to change role.'); } }}><option value="paramedic">Paramedic</option><option value="healthpartner">Health Partner</option><option value="superadmin">Super Admin</option></select></div>
+              <div className="pt-2 border-t border-navy-50"><p className="text-sm font-semibold text-navy-700 mb-2">Recent activity</p>{logs.filter((l) => (l as unknown as { affected_id?: string }).affected_id === selectedUser.id).slice(0, 5).map((l) => <p key={l.id} className="text-xs text-navy-500 py-1">{l.action} · {new Date(l.timestamp).toLocaleString()}</p>)}{!logs.some((l) => (l as unknown as { affected_id?: string }).affected_id === selectedUser.id) && <p className="text-xs text-navy-400">No account activity recorded.</p>}</div>
             </div>
           </div>
         )}
@@ -144,10 +154,10 @@ export function UserManagementPage() {
         open={!!confirmAction}
         onClose={() => setConfirmAction(null)}
         onConfirm={() => confirmAction && handleAction(confirmAction.user, confirmAction.action)}
-        title={confirmAction?.action === 'suspend' ? 'Suspend User' : 'Resume User'}
-        message={`Are you sure you want to ${confirmAction?.action} ${confirmAction?.user.full_name}?`}
-        confirmLabel={confirmAction?.action === 'suspend' ? 'Suspend' : 'Resume'}
-        variant={confirmAction?.action === 'suspend' ? 'danger' : 'primary'}
+        title={confirmAction?.action === 'suspend' ? 'Suspend User' : confirmAction?.action === 'delete' ? 'Delete User Account' : 'Restore User'}
+        message={confirmAction?.action === 'delete' ? `Delete ${confirmAction?.user.full_name} (${confirmAction?.user.email})? Their Firebase Authentication access will be removed. The audit profile will be retained.` : `Are you sure you want to ${confirmAction?.action} ${confirmAction?.user.full_name}?`}
+        confirmLabel={confirmAction?.action === 'suspend' ? 'Suspend' : confirmAction?.action === 'delete' ? 'Delete Account' : 'Restore'}
+        variant={confirmAction?.action === 'restore' ? 'primary' : 'danger'}
       />
     </div>
   );

@@ -4,9 +4,9 @@ import { Search, Eye, Plus } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
-import { mockService } from '@/services/mockService';
-import { triageCategories, caseStatusLabels } from '@/data/mockData';
-import type { CaseStatus, TriageCategory } from '@/types';
+import { triageCategories, caseStatusLabels } from '@/data/dispatchConstants';
+import { useDispatchCases, useDispatchHospitals } from '@/hooks/useDispatchData';
+import { DispatchDataState } from '@/components/dispatch/DispatchDataState';
 
 export function EmergencyCasesPage() {
   const navigate = useNavigate();
@@ -14,17 +14,19 @@ export function EmergencyCasesPage() {
   const [triageFilter, setTriageFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [hospitalFilter, setHospitalFilter] = useState('');
+  const liveCases = useDispatchCases();
+  const hospitals = useDispatchHospitals();
 
   const cases = useMemo(() => {
-    let list = mockService.getEmergencyCases();
+    let list = liveCases.data;
     if (search) list = list.filter((c) => c.case_reference.toLowerCase().includes(search.toLowerCase()) || c.emergency_description.toLowerCase().includes(search.toLowerCase()));
     if (triageFilter) list = list.filter((c) => c.triage_category === triageFilter);
     if (statusFilter) list = list.filter((c) => c.status === statusFilter);
     if (hospitalFilter) list = list.filter((c) => c.assigned_hospital_id === hospitalFilter);
     return list;
-  }, [search, triageFilter, statusFilter, hospitalFilter]);
+  }, [liveCases.data, search, triageFilter, statusFilter, hospitalFilter]);
 
-  const hospitals = mockService.getActiveHospitals();
+  const hospitalList = hospitals.data.filter((hospital) => hospital.partner_status === 'active');
 
   return (
     <div>
@@ -51,12 +53,12 @@ export function EmergencyCasesPage() {
           </select>
           <select className="input sm:w-44" value={hospitalFilter} onChange={(e) => setHospitalFilter(e.target.value)}>
             <option value="">All Hospitals</option>
-            {hospitals.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+            {hospitalList.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
           </select>
         </div>
       </Card>
 
-      <Card>
+      {(liveCases.loading || hospitals.loading || liveCases.error || hospitals.error) ? <DispatchDataState loading={liveCases.loading || hospitals.loading} error={liveCases.error || hospitals.error} retry={() => { liveCases.retry(); hospitals.retry(); }} /> : <Card>
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
@@ -74,7 +76,7 @@ export function EmergencyCasesPage() {
             <tbody>
               {cases.map((c) => {
                 const triage = triageCategories.find((t) => t.id === c.triage_category);
-                const hospital = c.assigned_hospital_id ? mockService.getHospitalById(c.assigned_hospital_id) : null;
+                const hospital = hospitals.data.find((item) => item.id === c.assigned_hospital_id);
                 const ambulance = hospital?.ambulances.find((a) => a.id === c.assigned_ambulance_id);
                 return (
                   <tr key={c.id} className="border-b border-navy-50/50 hover:bg-navy-50/30 cursor-pointer" onClick={() => navigate(`/dispatch/cases/${c.id}`)}>
@@ -93,7 +95,7 @@ export function EmergencyCasesPage() {
             </tbody>
           </table>
         </div>
-      </Card>
+      </Card>}
     </div>
   );
 }

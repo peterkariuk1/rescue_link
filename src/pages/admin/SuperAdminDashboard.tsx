@@ -1,21 +1,28 @@
-import { useMemo } from 'react';
+import { useMemo, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Building2, UserCheck, Ambulance, Siren, Activity,
-  Users, ShieldAlert, TrendingUp, Plus, Eye, Clock,
+  ShieldAlert, TrendingUp, Plus, Eye, Clock,
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody, CardHeader, CardTitle } from '@/components/ui/Card';
 import { KPICard } from '@/components/ui/Feedback';
-import { Badge, StatusBadge } from '@/components/ui/Badge';
-import { mockService } from '@/services/mockService';
-import { triageCategories } from '@/data/mockData';
+import { Badge } from '@/components/ui/Badge';
+import { subscribeActivity, subscribeCases, subscribeHospitals, subscribeUsers } from '@/services/adminFirebase';
+import type { ActivityLog, Hospital, User } from '@/types';
 
 export function SuperAdminDashboard() {
-  const hospitals = mockService.getHospitals();
-  const paramedics = mockService.getParamedics();
-  const cases = mockService.getEmergencyCases();
-  const activity = mockService.getActivityLogs();
+  const [hospitals, setHospitals] = useState<Hospital[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
+  const [cases, setCases] = useState<{ id: string; status: string }[]>([]);
+  const [activity, setActivity] = useState<ActivityLog[]>([]);
+  const [loadError, setLoadError] = useState('');
+  useEffect(() => {
+    const onError = (e: Error) => setLoadError(e.message);
+    const stops = [subscribeHospitals(setHospitals, onError), subscribeUsers(setUsers, onError), subscribeCases(setCases, onError), subscribeActivity(setActivity, onError)];
+    return () => stops.forEach((stop) => stop());
+  }, []);
+  const paramedics = users.filter((u) => u.role === 'paramedic' || u.role === 'healthpartner');
 
   const stats = useMemo(() => ({
     totalHospitals: hospitals.length,
@@ -49,6 +56,7 @@ export function SuperAdminDashboard() {
           </>
         }
       />
+      {loadError && <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">Some dashboard data is unavailable: {loadError}</div>}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
@@ -118,7 +126,7 @@ export function SuperAdminDashboard() {
                 <UserCheck size={18} className="text-amber-600" />
               </div>
               <div>
-                <p className="text-sm font-medium text-navy-800">Review Paramedic Approvals</p>
+                <p className="text-sm font-medium text-navy-800">Review User Approvals</p>
                 <p className="text-xs text-navy-400">{stats.pendingApprovals} pending</p>
               </div>
             </Link>
@@ -149,7 +157,7 @@ export function SuperAdminDashboard() {
         <Card>
           <CardHeader>
             <div className="flex items-center justify-between">
-              <CardTitle>Pending Paramedic Approvals</CardTitle>
+              <CardTitle>Pending User Approvals</CardTitle>
               <Link to="/admin/approvals" className="text-xs text-accent hover:underline">View all</Link>
             </div>
           </CardHeader>
@@ -162,7 +170,7 @@ export function SuperAdminDashboard() {
                   <div key={p.id} className="flex items-center justify-between p-4">
                     <div>
                       <p className="text-sm font-medium text-navy-800">{p.full_name}</p>
-                      <p className="text-xs text-navy-400">{p.email}</p>
+                      <p className="text-xs text-navy-400">{p.email} · {p.role === 'healthpartner' ? 'Health Partner' : 'Paramedic'}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-xs text-navy-400">{new Date(p.registration_date).toLocaleDateString()}</span>

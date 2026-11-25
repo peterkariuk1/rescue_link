@@ -1,12 +1,11 @@
-import { useState, useMemo } from 'react';
-import { Search, Eye, Check, X, Ban, RotateCcw } from 'lucide-react';
+import { useState, useMemo, useEffect } from 'react';
+import { Search, Eye, Check, X } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
-import { Card, CardBody } from '@/components/ui/Card';
+import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
-import { Input } from '@/components/ui/Input';
 import { Modal, ConfirmDialog } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
-import { mockService } from '@/services/mockService';
+import { reviewApplication, subscribeUsers } from '@/services/adminFirebase';
 import type { User } from '@/types';
 
 export function ParamedicApprovalsPage() {
@@ -15,40 +14,34 @@ export function ParamedicApprovalsPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [confirmAction, setConfirmAction] = useState<{ user: User; action: string } | null>(null);
-  const [refresh, setRefresh] = useState(0);
+  const [roleFilter, setRoleFilter] = useState('');
+  const [users, setUsers] = useState<User[]>([]);
+  const [error, setError] = useState('');
+  const [reviewNotes, setReviewNotes] = useState('');
+  useEffect(() => subscribeUsers(setUsers, (e) => setError(e.message)), []);
 
   const paramedics = useMemo(() => {
-    let list = mockService.getParamedics();
+    let list = users.filter((u) => u.role === 'paramedic' || u.role === 'healthpartner');
     if (search) list = list.filter((p) => p.full_name.toLowerCase().includes(search.toLowerCase()) || p.email.toLowerCase().includes(search.toLowerCase()));
     if (statusFilter) list = list.filter((p) => p.status === statusFilter);
+    if (roleFilter) list = list.filter((p) => p.role === roleFilter);
     return list;
-  }, [search, statusFilter, refresh]);
+  }, [search, statusFilter, roleFilter, users]);
 
-  const handleAction = (user: User, action: string) => {
-    const statusMap: Record<string, User['status']> = {
-      approve: 'approved', reject: 'rejected', suspend: 'suspended', resume: 'approved',
-    };
-    const actionLabels: Record<string, string> = {
-      approve: 'approved', reject: 'rejected', suspend: 'suspended', resume: 'resumed',
-    };
-    mockService.updateUserStatus(user.id, statusMap[action]);
-    mockService.addActivityLog({
-      user: 'Amara Okonkwo', role: 'super_admin',
-      action: `Paramedic ${actionLabels[action].charAt(0).toUpperCase() + actionLabels[action].slice(1)}`,
-      description: `${actionLabels[action].charAt(0).toUpperCase() + actionLabels[action].slice(1)} paramedic ${user.full_name}.`,
-      status: action === 'reject' || action === 'suspend' ? 'warning' : 'success',
-    });
-    toast('success', `${user.full_name} has been ${actionLabels[action]}.`);
-    setRefresh((r) => r + 1);
-    setSelectedUser(null);
+  const handleAction = async (user: User, action: string) => {
+    try {
+      await reviewApplication(user.id, action as 'approve' | 'reject', user.requested_hospital_id, reviewNotes);
+      toast('success', `${user.full_name} has been ${action === 'approve' ? 'approved' : 'rejected'}.`);
+      setSelectedUser(null); setConfirmAction(null);
+    } catch (e) { toast('error', e instanceof Error ? e.message : 'Unable to update application.'); }
   };
 
   return (
     <div>
       <PageHeader
-        title="Paramedic Approval Management"
-        description="Review, approve, reject, and manage paramedic registrations."
-        breadcrumbs={[{ label: 'Super Admin' }, { label: 'Paramedic Approvals' }]}
+        title="User Approvals"
+        description="Review and manage paramedic and Health Partner applications."
+        breadcrumbs={[{ label: 'Super Admin' }, { label: 'User Approvals' }]}
       />
 
       <Card className="mb-4">
@@ -64,10 +57,12 @@ export function ParamedicApprovalsPage() {
             <option value="rejected">Rejected</option>
             <option value="suspended">Suspended</option>
           </select>
+          <select className="input sm:w-44" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}><option value="">All Roles</option><option value="paramedic">Paramedic</option><option value="healthpartner">Health Partner</option></select>
         </div>
       </Card>
 
       <Card>
+        {error && <p className="p-4 text-sm text-red-700">Unable to load applications: {error}</p>}
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
@@ -75,6 +70,7 @@ export function ParamedicApprovalsPage() {
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Full Name</th>
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Email</th>
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Phone</th>
+                <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Role</th>
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Registered</th>
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Status</th>
                 <th className="text-right text-xs font-semibold text-navy-400 uppercase px-4 py-3">Actions</th>
@@ -86,6 +82,7 @@ export function ParamedicApprovalsPage() {
                   <td className="px-4 py-3 text-sm font-medium text-navy-800">{p.full_name}</td>
                   <td className="px-4 py-3 text-sm text-navy-600">{p.email}</td>
                   <td className="px-4 py-3 text-sm text-navy-600">{p.phone}</td>
+                  <td className="px-4 py-3 text-sm text-navy-600">{p.role === 'healthpartner' ? 'Health Partner' : 'Paramedic'}</td>
                   <td className="px-4 py-3 text-sm text-navy-400">{new Date(p.registration_date).toLocaleDateString()}</td>
                   <td className="px-4 py-3">
                     <Badge variant={p.status === 'approved' ? 'success' : p.status === 'pending' ? 'warning' : p.status === 'suspended' ? 'danger' : 'neutral'}>
@@ -101,18 +98,12 @@ export function ParamedicApprovalsPage() {
                           <button onClick={() => setConfirmAction({ user: p, action: 'reject' })} className="p-1.5 rounded text-red-500 hover:bg-red-50" title="Reject"><X size={16} /></button>
                         </>
                       )}
-                      {p.status === 'approved' && (
-                        <button onClick={() => setConfirmAction({ user: p, action: 'suspend' })} className="p-1.5 rounded text-amber-600 hover:bg-amber-50" title="Suspend"><Ban size={16} /></button>
-                      )}
-                      {p.status === 'suspended' && (
-                        <button onClick={() => setConfirmAction({ user: p, action: 'resume' })} className="p-1.5 rounded text-green-600 hover:bg-green-50" title="Resume"><RotateCcw size={16} /></button>
-                      )}
                     </div>
                   </td>
                 </tr>
               ))}
               {paramedics.length === 0 && (
-                <tr><td colSpan={6} className="text-center py-12 text-sm text-navy-400">No paramedics found.</td></tr>
+                <tr><td colSpan={7} className="text-center py-12 text-sm text-navy-400">No applications found.</td></tr>
               )}
             </tbody>
           </table>
@@ -123,7 +114,7 @@ export function ParamedicApprovalsPage() {
       <Modal
         open={!!selectedUser}
         onClose={() => setSelectedUser(null)}
-        title="Paramedic Registration Details"
+        title={`${selectedUser?.role === 'healthpartner' ? 'Health Partner' : 'Paramedic'} Application Details`}
         footer={
           selectedUser && (
             <>
@@ -132,12 +123,6 @@ export function ParamedicApprovalsPage() {
                   <button className="btn-danger" onClick={() => setConfirmAction({ user: selectedUser, action: 'reject' })}>Reject</button>
                   <button className="btn-primary" onClick={() => setConfirmAction({ user: selectedUser, action: 'approve' })}>Approve</button>
                 </>
-              )}
-              {selectedUser.status === 'approved' && (
-                <button className="btn-danger" onClick={() => setConfirmAction({ user: selectedUser, action: 'suspend' })}>Suspend</button>
-              )}
-              {selectedUser.status === 'suspended' && (
-                <button className="btn-primary" onClick={() => setConfirmAction({ user: selectedUser, action: 'resume' })}>Resume</button>
               )}
             </>
           )
@@ -159,6 +144,10 @@ export function ParamedicApprovalsPage() {
             <div className="space-y-2">
               <div className="flex justify-between"><span className="text-sm text-navy-400">Email</span><span className="text-sm text-navy-800">{selectedUser.email}</span></div>
               <div className="flex justify-between"><span className="text-sm text-navy-400">Phone</span><span className="text-sm text-navy-800">{selectedUser.phone}</span></div>
+              <div className="flex justify-between"><span className="text-sm text-navy-400">Role</span><span className="text-sm text-navy-800">{selectedUser.role === 'healthpartner' ? 'Health Partner' : 'Paramedic'}</span></div>
+              {selectedUser.requested_hospital_id && <div className="flex justify-between"><span className="text-sm text-navy-400">Requested partner ID</span><span className="text-sm text-navy-800">{selectedUser.requested_hospital_id}</span></div>}
+              {selectedUser.application_notes && <div><span className="text-sm text-navy-400">Applicant notes</span><p className="text-sm text-navy-800 mt-1">{selectedUser.application_notes}</p></div>}
+              <div><label className="label">Super Admin review notes</label><textarea className="input min-h-20" value={reviewNotes} onChange={(e) => setReviewNotes(e.target.value)} maxLength={1000} placeholder="Optional decision context" /></div>
               <div className="flex justify-between"><span className="text-sm text-navy-400">Professional Registration</span><span className="text-sm text-navy-800">{selectedUser.professional_registration || 'N/A'}</span></div>
               <div className="flex justify-between"><span className="text-sm text-navy-400">Registration Date</span><span className="text-sm text-navy-800">{new Date(selectedUser.registration_date).toLocaleString()}</span></div>
               {selectedUser.last_login && <div className="flex justify-between"><span className="text-sm text-navy-400">Last Login</span><span className="text-sm text-navy-800">{new Date(selectedUser.last_login).toLocaleString()}</span></div>}

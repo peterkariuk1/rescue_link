@@ -1,39 +1,43 @@
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { ArrowLeft, Check, X, MapPin, Building2, Stethoscope, AlertCircle } from 'lucide-react';
+import { Check, X, MapPin, Building2, AlertCircle } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody, CardHeader, CardTitle } from '@/components/ui/Card';
-import { Badge, StatusBadge } from '@/components/ui/Badge';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Modal';
 import { useState } from 'react';
 import { useToast } from '@/components/ui/Toast';
-import { useAuth } from '@/context/AuthContext';
-import { mockService } from '@/services/mockService';
-import { triageCategories } from '@/data/mockData';
+import { useDispatchCase, useDispatchHospitals } from '@/hooks/useDispatchData';
+import { DispatchDataState } from '@/components/dispatch/DispatchDataState';
+import { updateDispatchCase } from '@/services/dispatchFirestore';
+import { matchHospitals } from '@/services/hospitalMatching';
+import { triageCategories } from '@/data/dispatchConstants';
 
 export function HospitalConfirmationPage() {
   const { caseId } = useParams<{ caseId: string }>();
   const navigate = useNavigate();
-  const { user } = useAuth();
   const { toast } = useToast();
   const [confirm, setConfirm] = useState(false);
+  const liveCase = useDispatchCase(caseId);
+  const liveHospitals = useDispatchHospitals();
+  const emergencyCase = liveCase.data;
+  const hospital = emergencyCase?.assigned_hospital_id ? liveHospitals.data.find((item) => item.id === emergencyCase.assigned_hospital_id) : undefined;
 
-  const emergencyCase = caseId ? mockService.getEmergencyCaseById(caseId) : undefined;
-  const hospital = emergencyCase?.assigned_hospital_id ? mockService.getHospitalById(emergencyCase.assigned_hospital_id) : undefined;
+  if (liveCase.loading || liveHospitals.loading || liveCase.error || liveHospitals.error) return <DispatchDataState loading={liveCase.loading || liveHospitals.loading} error={liveCase.error || liveHospitals.error} retry={() => { liveCase.retry(); liveHospitals.retry(); }} />;
 
   if (!emergencyCase || !hospital) {
     return <div><PageHeader title="Confirmation" /><Card><CardBody><p className="text-sm text-navy-400 text-center py-8">No hospital selected. Please go back to matching.</p></CardBody></Card></div>;
   }
 
   const triage = triageCategories.find((t) => t.id === emergencyCase.triage_category);
-  const match = mockService.matchHospitals(emergencyCase.patient_latitude, emergencyCase.patient_longitude, triage?.id as never, []).find((m) => m.hospital.id === hospital.id);
+  const match = matchHospitals(liveHospitals.data, emergencyCase.patient_latitude, emergencyCase.patient_longitude, emergencyCase.triage_category, emergencyCase.required_services || []).find((m) => m.hospital.id === hospital.id);
 
-  const handleConfirm = () => {
-    mockService.updateEmergencyCase(emergencyCase.id, { status: 'hospital_confirmed' });
-    mockService.addTimelineEvent(emergencyCase.id, 'Hospital Confirmed', `${hospital.name} confirmed for case.`);
-    mockService.addActivityLog({ user: user?.full_name || 'Unknown', role: 'paramedic', action: 'Hospital Selected', description: `Selected ${hospital.name} for case ${emergencyCase.case_reference}.`, status: 'success' });
-    toast('success', `${hospital.name} confirmed. Proceeding to ambulance assignment.`);
-    navigate(`/dispatch/ambulance/${emergencyCase.id}`);
+  const handleConfirm = async () => {
+    try {
+      await updateDispatchCase(emergencyCase.id, { status: 'hospital_confirmed' }, { event: 'Hospital Confirmed', description: `${hospital.name} confirmed for case.` });
+      toast('success', `${hospital.name} confirmed.`);
+      navigate(`/dispatch/ambulance/${emergencyCase.id}`);
+    } catch (cause) { toast('error', cause instanceof Error ? cause.message : 'Hospital confirmation could not be saved.'); }
   };
 
   return (

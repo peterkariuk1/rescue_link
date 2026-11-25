@@ -1,12 +1,13 @@
-import { useState, type ReactNode } from 'react';
-import { Link, useParams, useNavigate } from 'react-router-dom';
-import { Building2, MapPin, BedDouble, Stethoscope, Ambulance, Activity, Pencil } from 'lucide-react';
+import { useState, useEffect, type ReactNode } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { Building2, BedDouble, Stethoscope, Ambulance, Activity, Pencil } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
 import { MapPlaceholder } from '@/components/ui/MapPlaceholder';
-import { mockService } from '@/services/mockService';
-import { ambulanceStatusLabels } from '@/data/mockData';
+import { subscribeActivity, subscribeHospitals, updateHealthPartner } from '@/services/adminFirebase';
+import type { ActivityLog, Hospital } from '@/types';
+import { useToast } from '@/components/ui/Toast';
 
 type Tab = 'overview' | 'services' | 'beds' | 'ambulances' | 'activity';
 
@@ -14,13 +15,18 @@ export function HospitalDetailsPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>('overview');
-  const hospital = id ? mockService.getHospitalById(id) : undefined;
+  const [hospitals, setHospitals] = useState<Hospital[]>([]);
+  const [logs, setLogs] = useState<ActivityLog[]>([]);
+  const [loadError, setLoadError] = useState('');
+  useEffect(() => subscribeHospitals(setHospitals, (e) => setLoadError(e.message)), []);
+  useEffect(() => subscribeActivity(setLogs, (e) => setLoadError(e.message)), []);
+  const hospital = hospitals.find((h) => h.id === id);
 
   if (!hospital) {
     return (
       <div>
-        <PageHeader title="Hospital Not Found" breadcrumbs={[{ label: 'Super Admin' }, { label: 'Health Partners', href: '/admin/hospitals' }]} />
-        <Card><CardBody><p className="text-sm text-navy-400 text-center py-8">The hospital you are looking for does not exist.</p></CardBody></Card>
+        <PageHeader title={loadError ? 'Unable to Load Health Partner' : 'Health Partner Not Found'} breadcrumbs={[{ label: 'Super Admin' }, { label: 'Health Partners', href: '/admin/hospitals' }]} />
+        <Card><CardBody><p className="text-sm text-navy-400 text-center py-8">{loadError || 'The Health Partner does not exist or is unavailable.'}</p></CardBody></Card>
       </div>
     );
   }
@@ -33,7 +39,7 @@ export function HospitalDetailsPage() {
     { id: 'activity', label: 'Activity', icon: <Activity size={16} /> },
   ];
 
-  const utilization = Math.round(((hospital.max_bed_capacity - hospital.available_beds) / hospital.max_bed_capacity) * 100);
+  const utilization = hospital.max_bed_capacity ? Math.round(((hospital.max_bed_capacity - hospital.available_beds) / hospital.max_bed_capacity) * 100) : 0;
 
   return (
     <div>
@@ -98,7 +104,7 @@ export function HospitalDetailsPage() {
 
       {tab === 'services' && (
         <Card>
-          <CardHeader><CardTitle>Services ({hospital.services.length})</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Services ({hospital.services?.length || 0})</CardTitle></CardHeader>
           <CardBody className="p-0">
             <table className="w-full">
               <thead><tr className="border-b border-navy-50">
@@ -108,7 +114,7 @@ export function HospitalDetailsPage() {
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Last Updated</th>
               </tr></thead>
               <tbody>
-                {hospital.services.map((s) => (
+                {(hospital.services || []).map((s) => (
                   <tr key={s.id} className="border-b border-navy-50/50">
                     <td className="px-4 py-3 text-sm font-medium text-navy-800">{s.name}</td>
                     <td className="px-4 py-3 text-sm text-navy-500">{s.description}</td>
@@ -132,7 +138,7 @@ export function HospitalDetailsPage() {
 
       {tab === 'ambulances' && (
         <Card>
-          <CardHeader><CardTitle>Ambulances ({hospital.ambulances.length})</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Ambulances ({hospital.ambulances?.length || 0})</CardTitle></CardHeader>
           <CardBody className="p-0">
             <table className="w-full">
               <thead><tr className="border-b border-navy-50">
@@ -142,7 +148,7 @@ export function HospitalDetailsPage() {
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Status</th>
               </tr></thead>
               <tbody>
-                {hospital.ambulances.map((a) => (
+                {(hospital.ambulances || []).map((a) => (
                   <tr key={a.id} className="border-b border-navy-50/50">
                     <td className="px-4 py-3 text-sm font-medium text-navy-800">{a.plate_number}</td>
                     <td className="px-4 py-3 text-sm text-navy-600">{a.identifier}</td>
@@ -150,7 +156,7 @@ export function HospitalDetailsPage() {
                     <td className="px-4 py-3"><StatusBadge status={a.status} /></td>
                   </tr>
                 ))}
-                {hospital.ambulances.length === 0 && (
+                {(hospital.ambulances || []).length === 0 && (
                   <tr><td colSpan={4} className="text-center py-8 text-sm text-navy-400">No ambulances registered.</td></tr>
                 )}
               </tbody>
@@ -164,7 +170,7 @@ export function HospitalDetailsPage() {
           <CardHeader><CardTitle>Activity History</CardTitle></CardHeader>
           <CardBody>
             <div className="space-y-3">
-              {mockService.getActivityLogs().filter((a) => a.description.includes(hospital.name)).slice(0, 10).map((a) => (
+              {logs.filter((a) => a.affected_id === hospital.id).slice(0, 10).map((a) => (
                 <div key={a.id} className="flex items-start gap-3 p-3 rounded-lg bg-navy-50/30">
                   <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center shrink-0">
                     <Activity size={14} className="text-navy-500" />
@@ -176,7 +182,7 @@ export function HospitalDetailsPage() {
                   </div>
                 </div>
               ))}
-              {mockService.getActivityLogs().filter((a) => a.description.includes(hospital.name)).length === 0 && (
+              {logs.filter((a) => a.affected_id === hospital.id).length === 0 && (
                 <p className="text-sm text-navy-400 text-center py-8">No activity recorded.</p>
               )}
             </div>
@@ -190,31 +196,30 @@ export function HospitalDetailsPage() {
 export function EditHospitalPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const hospital = id ? mockService.getHospitalById(id) : undefined;
+  const { toast } = useToast();
+  const [hospitals, setHospitals] = useState<Hospital[]>([]);
+  const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
+  useEffect(() => subscribeHospitals(setHospitals, (e) => setLoadError(e.message)), []);
+  const hospital = hospitals.find((h) => h.id === id);
   const [form, setForm] = useState({
-    name: hospital?.name || '',
-    level: String(hospital?.level || '4'),
-    latitude: String(hospital?.latitude || ''),
-    longitude: String(hospital?.longitude || ''),
-    location: hospital?.location || '',
-    max_bed_capacity: String(hospital?.max_bed_capacity || ''),
+    name: '', level: '4', latitude: '', longitude: '', location: '', max_bed_capacity: '',
   });
+  useEffect(() => { if (hospital) setForm({ name: hospital.name, level: String(hospital.level), latitude: String(hospital.latitude), longitude: String(hospital.longitude), location: hospital.location, max_bed_capacity: String(hospital.max_bed_capacity) }); }, [hospital?.id]);
 
   if (!hospital) {
-    return <div><PageHeader title="Hospital Not Found" /><Card><CardBody><p className="text-sm text-navy-400 text-center py-8">Hospital not found.</p></CardBody></Card></div>;
+    return <div><PageHeader title="Health Partner" /><Card><CardBody><p className="text-sm text-navy-400 text-center py-8">{loadError || 'Loading Health Partner details…'}</p></CardBody></Card></div>;
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    mockService.updateHospital(hospital.id, {
-      name: form.name,
-      level: Number(form.level) as typeof hospital.level,
-      latitude: parseFloat(form.latitude),
-      longitude: parseFloat(form.longitude),
-      location: form.location,
-      max_bed_capacity: parseInt(form.max_bed_capacity),
-    });
-    navigate(`/admin/hospitals/${hospital.id}`);
+    setSaving(true);
+    try {
+      await updateHealthPartner(hospital.id, { name: form.name, level: Number(form.level), latitude: parseFloat(form.latitude), longitude: parseFloat(form.longitude), location: form.location, max_bed_capacity: parseInt(form.max_bed_capacity) });
+      toast('success', 'Health Partner details updated.');
+      navigate(`/admin/hospitals/${hospital.id}`);
+    } catch (e) { toast('error', e instanceof Error ? e.message : 'Unable to save Health Partner details.'); }
+    finally { setSaving(false); }
   };
 
   return (
@@ -238,7 +243,7 @@ export function EditHospitalPage() {
           <div><label className="label">Maximum Bed Capacity</label><input type="number" className="input" value={form.max_bed_capacity} onChange={(e) => setForm({ ...form, max_bed_capacity: e.target.value })} /></div>
           <div className="flex items-center justify-end gap-3 pt-4">
             <button type="button" className="btn-secondary" onClick={() => navigate(`/admin/hospitals/${hospital.id}`)}>Cancel</button>
-            <button type="submit" className="btn-primary">Save Changes</button>
+            <button type="submit" disabled={saving} className="btn-primary">{saving ? 'Saving…' : 'Save Changes'}</button>
           </div>
         </form>
       </Card>

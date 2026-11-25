@@ -6,8 +6,9 @@ import { Card } from '@/components/ui/Card';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Toast';
-import { mockService } from '@/services/mockService';
-import { triageCategories } from '@/data/mockData';
+import { triageCategories } from '@/data/dispatchConstants';
+import { useDispatchCases, useDispatchHospitals } from '@/hooks/useDispatchData';
+import { DispatchDataState } from '@/components/dispatch/DispatchDataState';
 
 export function DispatchHistoryPage() {
   const { toast } = useToast();
@@ -16,19 +17,27 @@ export function DispatchHistoryPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const liveCases = useDispatchCases();
+  const liveHospitals = useDispatchHospitals();
 
   const cases = useMemo(() => {
-    let list = mockService.getEmergencyCases().filter((c) => ['completed', 'cancelled'].includes(c.status));
+    let list = liveCases.data.filter((c) => ['completed', 'cancelled'].includes(c.status));
     if (search) list = list.filter((c) => c.case_reference.toLowerCase().includes(search.toLowerCase()));
     if (triageFilter) list = list.filter((c) => c.triage_category === triageFilter);
     if (statusFilter) list = list.filter((c) => c.status === statusFilter);
     if (dateFrom) list = list.filter((c) => new Date(c.created_time) >= new Date(dateFrom));
     if (dateTo) list = list.filter((c) => new Date(c.created_time) <= new Date(dateTo + 'T23:59:59'));
     return list;
-  }, [search, triageFilter, statusFilter, dateFrom, dateTo]);
+  }, [liveCases.data, search, triageFilter, statusFilter, dateFrom, dateTo]);
 
   const handleExport = () => {
-    toast('success', 'Export started. Your file will download shortly (mock).');
+    const headers = ['Case reference', 'Triage', 'Status', 'Hospital ID', 'Created', 'Updated', 'Dispatcher'];
+    const rows = cases.map((item) => [item.case_reference, item.triage_category, item.status, item.assigned_hospital_id || '', item.created_time, item.updated_time, item.dispatcher_name]);
+    const escape = (value: string) => `"${value.split('"').join('""')}"`;
+    const csv = [headers, ...rows].map((row) => row.map((value) => escape(String(value))).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const anchor = document.createElement('a'); anchor.href = url; anchor.download = `dispatch-history-${new Date().toISOString().slice(0, 10)}.csv`; anchor.click(); URL.revokeObjectURL(url);
+    toast('success', `Exported ${rows.length} live dispatch record${rows.length === 1 ? '' : 's'}.`);
   };
 
   return (
@@ -60,7 +69,7 @@ export function DispatchHistoryPage() {
         </div>
       </Card>
 
-      <Card>
+      {(liveCases.loading || liveHospitals.loading || liveCases.error || liveHospitals.error) ? <DispatchDataState loading={liveCases.loading || liveHospitals.loading} error={liveCases.error || liveHospitals.error} retry={() => { liveCases.retry(); liveHospitals.retry(); }} /> : <Card>
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
@@ -78,7 +87,7 @@ export function DispatchHistoryPage() {
             <tbody>
               {cases.map((c) => {
                 const triage = triageCategories.find((t) => t.id === c.triage_category);
-                const hospital = c.assigned_hospital_id ? mockService.getHospitalById(c.assigned_hospital_id) : null;
+                const hospital = liveHospitals.data.find((item) => item.id === c.assigned_hospital_id);
                 return (
                   <tr key={c.id} className="border-b border-navy-50/50 hover:bg-navy-50/30">
                     <td className="px-4 py-3 text-sm font-medium text-navy-800">{c.case_reference}</td>
@@ -96,7 +105,7 @@ export function DispatchHistoryPage() {
             </tbody>
           </table>
         </div>
-      </Card>
+      </Card>}
     </div>
   );
 }

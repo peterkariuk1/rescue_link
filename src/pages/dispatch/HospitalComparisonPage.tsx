@@ -1,13 +1,15 @@
 import { useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
-import { ArrowLeft, Check, ArrowRight, Building2 } from 'lucide-react';
+import { ArrowLeft, Check, Building2 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
-import { Card, CardBody, CardHeader, CardTitle } from '@/components/ui/Card';
+import { Card, CardBody } from '@/components/ui/Card';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Toast';
-import { mockService } from '@/services/mockService';
-import { triageCategories } from '@/data/mockData';
+import { useDispatchCase, useDispatchHospitals } from '@/hooks/useDispatchData';
+import { DispatchDataState } from '@/components/dispatch/DispatchDataState';
+import { updateDispatchCase } from '@/services/dispatchFirestore';
+import { matchHospitals } from '@/services/hospitalMatching';
 import type { Hospital } from '@/types';
 
 export function HospitalComparisonPage() {
@@ -17,38 +19,35 @@ export function HospitalComparisonPage() {
   const { toast } = useToast();
 
   const hospitalIds = searchParams.get('hospitals')?.split(',') || [];
-  const emergencyCase = caseId ? mockService.getEmergencyCaseById(caseId) : undefined;
+  const liveCase = useDispatchCase(caseId);
+  const liveHospitals = useDispatchHospitals();
+  const emergencyCase = liveCase.data;
+  const hospitals = liveHospitals.data.filter((hospital) => hospitalIds.includes(hospital.id));
+  const allMatches = useMemo(() => emergencyCase ? matchHospitals(liveHospitals.data, emergencyCase.patient_latitude, emergencyCase.patient_longitude, emergencyCase.triage_category, emergencyCase.required_services || []) : [], [emergencyCase, liveHospitals.data]);
 
-  const hospitals = useMemo(
-    () => hospitalIds.map((id) => mockService.getHospitalById(id)).filter(Boolean) as Hospital[],
-    [hospitalIds]
-  );
+  if (liveCase.loading || liveHospitals.loading || liveCase.error || liveHospitals.error) return <DispatchDataState loading={liveCase.loading || liveHospitals.loading} error={liveCase.error || liveHospitals.error} retry={() => { liveCase.retry(); liveHospitals.retry(); }} />;
 
   if (!emergencyCase || hospitals.length === 0) {
     return <div><PageHeader title="Comparison" /><Card><CardBody><p className="text-sm text-navy-400 text-center py-8">Unable to load comparison. Please select hospitals to compare.</p></CardBody></Card></div>;
   }
 
-  const triage = triageCategories.find((t) => t.id === emergencyCase.triage_category);
-
-  const handleSelect = (hospitalId: string) => {
-    mockService.updateEmergencyCase(emergencyCase.id, {
-      status: 'awaiting_confirmation',
-      assigned_hospital_id: hospitalId,
-    });
-    mockService.addTimelineEvent(emergencyCase.id, 'Hospital Matching', `Selected hospital for confirmation.`);
-    toast('success', 'Hospital selected. Please confirm your selection.');
-    navigate(`/dispatch/confirm/${emergencyCase.id}`);
+  const handleSelect = async (hospitalId: string) => {
+    try {
+      await updateDispatchCase(emergencyCase.id, { status: 'awaiting_confirmation', assigned_hospital_id: hospitalId }, { event: 'Hospital Matching', description: 'Selected hospital for confirmation.' });
+      toast('success', 'Hospital selected. Please confirm your selection.');
+      navigate(`/dispatch/confirm/${emergencyCase.id}`);
+    } catch (cause) { toast('error', cause instanceof Error ? cause.message : 'Hospital selection could not be saved.'); }
   };
 
   const rows = [
     { label: 'Hospital Level', render: (h: Hospital) => <Badge variant="info">Level {h.level}</Badge> },
     { label: 'Location', render: (h: Hospital) => <span className="text-sm text-navy-700">{h.location}</span> },
     { label: 'Distance', render: (h: Hospital) => {
-      const dist = mockService.matchHospitals(emergencyCase.patient_latitude, emergencyCase.patient_longitude, triage?.id as never, []).find((m) => m.hospital.id === h.id);
+      const dist = allMatches.find((m) => m.hospital.id === h.id);
       return <span className="text-sm font-medium text-navy-700">{dist?.distance_km} km</span>;
     }},
     { label: 'Est. Travel Time', render: (h: Hospital) => {
-      const dist = mockService.matchHospitals(emergencyCase.patient_latitude, emergencyCase.patient_longitude, triage?.id as never, []).find((m) => m.hospital.id === h.id);
+      const dist = allMatches.find((m) => m.hospital.id === h.id);
       return <span className="text-sm text-navy-700">{dist?.estimated_travel_time}</span>;
     }},
     { label: 'Required Services', render: (h: Hospital) => (
@@ -113,7 +112,7 @@ export function HospitalComparisonPage() {
       <td key={h.id} className="px-4 py-3">
         <Button
           size="sm"
-          onClick={() => handleSelect(h.id)}
+          onClick={() => void handleSelect(h.id)}
         >
           <Check size={14} /> Select
         </Button>

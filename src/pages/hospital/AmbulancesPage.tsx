@@ -39,7 +39,7 @@ export function AmbulancesPage() {
       toast('success', 'Ambulance updated successfully.');
     } else {
       mockService.addAmbulance(hospital.id, form);
-      mockService.addActivityLog({ user: user?.full_name || 'Unknown', role: 'health_partner', action: 'Ambulance Registered', description: `Registered ambulance ${form.identifier} at ${hospital.name}.`, status: 'success' });
+      mockService.addActivityLog({ user: user?.full_name || 'Unknown', role: 'healthpartner', action: 'Ambulance Registered', description: `Registered ambulance ${form.identifier} at ${hospital.name}.`, status: 'success' });
       toast('success', 'Ambulance registered successfully.');
     }
     setShowForm(false);

@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Mail, Lock, Eye, EyeOff, AlertCircle, ShieldCheck, Loader2 } from 'lucide-react';
 import { useAuth, getDashboardPath } from '@/context/AuthContext';
-import { mockService } from '@/services/mockService';
 import { Logo } from '@/components/ui/Logo';
 
 export function LoginPage() {
@@ -22,9 +21,8 @@ export function LoginPage() {
     const result = await login(email, password);
     setLoading(false);
     if (result.success) {
-      const loggedInUser = mockService.getUsers().find((u) => u.email.toLowerCase() === email.toLowerCase());
-      if (loggedInUser) {
-        navigate(getDashboardPath(loggedInUser.role));
+      if (result.role) {
+        navigate(getDashboardPath(result.role));
       } else {
         navigate('/');
       }
@@ -33,12 +31,6 @@ export function LoginPage() {
     } else {
       setError(result.error || 'Login failed.');
     }
-  };
-
-  const fillDemo = (role: string) => {
-    if (role === 'admin') { setEmail('admin@rescuelink.health'); setPassword('demo1234'); }
-    if (role === 'hospital') { setEmail('admin@knh.health'); setPassword('demo1234'); }
-    if (role === 'paramedic') { setEmail('grace.wanjiku@rescuelink.health'); setPassword('demo1234'); }
   };
 
   return (
@@ -66,7 +58,7 @@ export function LoginPage() {
               </div>
             </div>
           </div>
-          <p className="text-xs text-navy-300">Demo environment — all data is mock and for illustration only.</p>
+          <p className="text-xs text-navy-300">Secure access for emergency response and healthcare coordination.</p>
         </div>
       </div>
 
@@ -147,21 +139,13 @@ export function LoginPage() {
 
           <div className="mt-6 text-center">
             <p className="text-sm text-navy-400">
-              New paramedic?{' '}
+              New to Rescue Link?{' '}
               <Link to="/register" className="text-accent font-medium hover:underline">
                 Register here
               </Link>
             </p>
           </div>
 
-          <div className="mt-8 pt-6 border-t border-navy-50">
-            <p className="text-xs text-navy-400 text-center mb-3">Quick demo login</p>
-            <div className="grid grid-cols-3 gap-2">
-              <button onClick={() => fillDemo('admin')} className="btn-secondary text-xs py-2">Super Admin</button>
-              <button onClick={() => fillDemo('hospital')} className="btn-secondary text-xs py-2">Health Partner</button>
-              <button onClick={() => fillDemo('paramedic')} className="btn-secondary text-xs py-2">Paramedic</button>
-            </div>
-          </div>
         </div>
       </div>
     </div>

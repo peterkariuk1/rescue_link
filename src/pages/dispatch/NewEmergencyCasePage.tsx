@@ -1,282 +1,417 @@
-import { useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, ChevronRight, ChevronLeft, MapPin, Heart, Phone, AlertCircle, Stethoscope } from 'lucide-react';
+import { Ambulance, Check, ChevronLeft, ChevronRight, HeartPulse, MapPin, Stethoscope } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
-import { Card, CardBody, CardHeader, CardTitle } from '@/components/ui/Card';
-import { Input, Textarea, Select } from '@/components/ui/Input';
+import { Card, CardBody } from '@/components/ui/Card';
+import { Input, Textarea } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
-import { MapPlaceholder } from '@/components/ui/MapPlaceholder';
+import { Badge } from '@/components/ui/Badge';
+import type { PatientLocation } from '@/components/dispatch/LocationMap';
+import { HospitalMatchList } from '@/components/dispatch/HospitalMatchList';
+import { TriagePrioritySelector } from '@/components/dispatch/TriagePrioritySelector';
+import { priorityToTriageCategory, type EmergencyPriority } from '@/data/triagePriority';
 import { useToast } from '@/components/ui/Toast';
 import { useAuth } from '@/context/AuthContext';
-import { mockService } from '@/services/mockService';
-import { triageCategories } from '@/data/mockData';
-import type { TriageCategory, PatientVitals, EmergencyCase } from '@/types';
+import { matchHospitals } from '@/services/hospitalMatching';
+import { startDispatch } from '@/services/dispatchFirestore';
+import { useDispatchHospitals } from '@/hooks/useDispatchData';
+import { DispatchDataState } from '@/components/dispatch/DispatchDataState';
+import { triageCategories } from '@/data/dispatchConstants';
+import type { EmergencyCase, HospitalMatch, PatientVitals } from '@/types';
+import { CLINICAL_WARNING_SOURCE, validateVitals } from '@/services/vitals';
+import { formatDistance, formatDuration, getDrivingRoute, type RoadRoute } from '@/services/roadRouting';
+import { extractVitals } from '@/services/vitals';
+import { VoiceVitalsRecorder } from '@/components/dispatch/VoiceVitalsRecorder';
 
-const steps = [
-  { id: 1, label: 'Hotline Call', icon: <Phone size={16} /> },
-  { id: 2, label: 'Triage', icon: <Stethoscope size={16} /> },
-  { id: 3, label: 'Location', icon: <MapPin size={16} /> },
-  { id: 4, label: 'Vitals', icon: <Heart size={16} /> },
-  { id: 5, label: 'Summary', icon: <Check size={16} /> },
+const LocationMap = lazy(() => import('@/components/dispatch/LocationMap').then((module) => ({ default: module.LocationMap })));
+
+const workflowSteps = [
+  { id: 1, label: 'Vitals', icon: HeartPulse },
+  { id: 2, label: 'Priority', icon: Stethoscope },
+  { id: 3, label: 'Location', icon: MapPin },
+  { id: 4, label: 'Hospital', icon: Ambulance },
+  { id: 5, label: 'Start trip', icon: Check },
 ];
+
+function parseBloodPressure(input: string) {
+  const parts = input.match(/^\s*(\d{1,3})\s*\/\s*(\d{1,3})\s*$/);
+  if (!parts) return null;
+  return { systolic: Number(parts[1]), diastolic: Number(parts[2]) };
+}
 
 export function NewEmergencyCasePage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { toast } = useToast();
   const [step, setStep] = useState(1);
-
+  const [isSaving, setIsSaving] = useState(false);
   const [callInfo, setCallInfo] = useState({
-    caller_name: '', caller_phone: '', emergency_description: '', number_of_patients: '1', additional_notes: '', unknown_caller: false,
+    caller_name: '',
+    caller_phone: '',
+    emergency_description: '',
+    number_of_patients: '1',
+    additional_notes: '',
+    unknown_caller: false,
   });
-  const [triage, setTriage] = useState<{ category: TriageCategory | null; notes: string }>({ category: null, notes: '' });
-  const [location, setLocation] = useState({ latitude: '', longitude: '', address: '', accuracy: 'medium', notes: '' });
   const [vitals, setVitals] = useState<PatientVitals>({
-    temperature: undefined, temperature_unit: '°C', heart_rate: undefined, respiratory_rate: undefined,
-    blood_pressure_systolic: undefined, blood_pressure_diastolic: undefined, oxygen_saturation: undefined,
-    glasgow_coma_scale: undefined, blood_glucose: undefined, additional_observations: '',
-    source: 'On-scene paramedic', time_recorded: new Date().toISOString(), notes: '',
+    temperature: undefined,
+    temperature_unit: '°C',
+    heart_rate: undefined,
+    respiratory_rate: undefined,
+    blood_pressure_systolic: undefined,
+    blood_pressure_diastolic: undefined,
+    oxygen_saturation: undefined,
+    glasgow_coma_scale: undefined,
+    blood_glucose: undefined,
+    additional_observations: '',
+    time_recorded: new Date().toISOString(),
+    notes: '',
   });
+  const [bloodPressure, setBloodPressure] = useState('');
+  const [priority, setPriority] = useState<EmergencyPriority | null>(null);
+  const [triageNotes, setTriageNotes] = useState('');
+  const [requiredServices, setRequiredServices] = useState<string[]>([]);
+  const [location, setLocation] = useState<PatientLocation | null>(null);
+  const [selectedHospitalId, setSelectedHospitalId] = useState<string | null>(null);
+  const [roadRoute, setRoadRoute] = useState<RoadRoute | null>(null);
+  const [routeError, setRouteError] = useState('');
+  const [routeLoading, setRouteLoading] = useState(false);
+  const [warningsConfirmedFor, setWarningsConfirmedFor] = useState('');
+  const [voiceTranscript, setVoiceTranscript] = useState('');
+
+  const hospitals = useDispatchHospitals();
+  const availableServiceNames = useMemo(() => Array.from(new Set(
+    hospitals.data.filter((hospital) => hospital.partner_status === 'active').flatMap((hospital) => hospital.services.map((service) => service.name)),
+  )).sort((a, b) => a.localeCompare(b)), [hospitals.data]);
+  const triageCategory = priority === null ? null : priorityToTriageCategory[priority];
+  const triage = triageCategory ? triageCategories.find((item) => item.id === triageCategory) : undefined;
+  const matches = useMemo(() => {
+    if (!location || !triageCategory) return [];
+    return matchHospitals(hospitals.data, location.latitude, location.longitude, triageCategory, requiredServices);
+  }, [hospitals.data, location, triageCategory, requiredServices]);
+  const selectedMatch = matches.find((match) => match.hospital.id === selectedHospitalId);
+  const selectedHospital = selectedMatch?.hospital;
+  const bloodPressureParsed = parseBloodPressure(bloodPressure);
+  const bloodPressureError = bloodPressure.trim() !== '' && !bloodPressureParsed
+    ? 'Use systolic/diastolic format, for example 120/80.'
+    : '';
+  const vitalsValidation = validateVitals({ ...vitals, blood_pressure_systolic: bloodPressureParsed?.systolic, blood_pressure_diastolic: bloodPressureParsed?.diastolic });
+  const vitalsWarningSignature = JSON.stringify([vitals.temperature, vitals.oxygen_saturation, bloodPressureParsed?.systolic, bloodPressureParsed?.diastolic]);
 
   const canProceed = () => {
-    if (step === 1) return callInfo.emergency_description.trim() !== '';
-    if (step === 2) return triage.category !== null;
-    if (step === 3) return location.latitude !== '' && location.longitude !== '';
-    if (step === 4) return true;
-    return true;
+    if (step === 1) return callInfo.emergency_description.trim().length > 0 && !bloodPressureError && vitalsValidation.errors.length === 0 && (!vitalsValidation.warnings.length || warningsConfirmedFor === vitalsWarningSignature);
+    if (step === 2) return priority !== null;
+    if (step === 3) return !!location && Number.isFinite(location.latitude) && Number.isFinite(location.longitude);
+    if (step === 4) return !hospitals.loading && !hospitals.error && !!selectedMatch?.is_suitable;
+    return !hospitals.loading && !hospitals.error && !!selectedMatch?.is_suitable;
   };
 
-  const handleSave = () => {
-    const triageData = triageCategories.find((t) => t.id === triage.category);
-    const newCase: Partial<EmergencyCase> = {
-      dispatcher_name: user?.full_name || 'Unknown',
-      caller_name: callInfo.unknown_caller ? undefined : callInfo.caller_name,
-      caller_phone: callInfo.unknown_caller ? undefined : callInfo.caller_phone,
-      emergency_description: callInfo.emergency_description,
-      number_of_patients: parseInt(callInfo.number_of_patients) || 1,
-      additional_notes: callInfo.additional_notes,
-      triage_category: triage.category || 'yellow_amber',
-      priority_level: triageData?.priority || 3,
-      triage_notes: triage.notes,
-      triage_timestamp: new Date().toISOString(),
-      patient_latitude: parseFloat(location.latitude) || 0,
-      patient_longitude: parseFloat(location.longitude) || 0,
-      location_address: location.address,
-      location_accuracy: location.accuracy,
-      location_notes: location.notes,
-      vitals,
-      status: 'new',
-    };
-    const created = mockService.createEmergencyCase(newCase);
-    mockService.addActivityLog({ user: user?.full_name || 'Unknown', role: 'paramedic', action: 'Emergency Case Created', description: `Created emergency case ${created.case_reference}.`, status: 'info' });
-    toast('success', `Emergency case ${created.case_reference} created. Proceeding to hospital matching.`);
-    navigate(`/dispatch/matching/${created.id}`);
+  const toggleRequiredService = (service: string) => {
+    setRequiredServices((current) => current.includes(service)
+      ? current.filter((item) => item !== service)
+      : [...current, service]);
+    setSelectedHospitalId(null);
+  };
+
+  const updateLocation = (next: PatientLocation) => {
+    if (location && (location.latitude !== next.latitude || location.longitude !== next.longitude)) {
+      setSelectedHospitalId(null);
+    }
+    setLocation(next);
+  };
+
+  const selectHospital = (match: HospitalMatch) => {
+    setSelectedHospitalId(match.hospital.id);
+  };
+
+  const applyVoiceText = (text: string, appendTranscript: boolean) => {
+    const extracted = extractVitals(text);
+    setVitals((current) => {
+      const next = { ...current };
+      for (const key of ['temperature', 'heart_rate', 'respiratory_rate', 'blood_pressure_systolic', 'blood_pressure_diastolic', 'oxygen_saturation', 'glasgow_coma_scale', 'blood_glucose'] as const) {
+        const value = extracted[key];
+        if (value !== undefined) next[key] = value;
+      }
+      if (extracted.observations.length) {
+        const existing = current.additional_observations?.trim();
+        const additions = extracted.observations.filter((note) => !existing?.includes(note));
+        if (additions.length) next.additional_observations = [existing, ...additions].filter(Boolean).join('\n');
+      }
+      if (appendTranscript) next.notes = [current.notes?.trim(), `Voice transcript: ${text.trim()}`].filter(Boolean).join('\n');
+      return next;
+    });
+    if (extracted.blood_pressure_systolic !== undefined && extracted.blood_pressure_diastolic !== undefined) {
+      setBloodPressure(`${extracted.blood_pressure_systolic}/${extracted.blood_pressure_diastolic}`);
+    }
+  };
+
+  useEffect(() => {
+    if (step !== 5 || !selectedHospital || !location) return;
+    let active = true;
+    setRoadRoute(null); setRouteError(''); setRouteLoading(true);
+    void getDrivingRoute(location, { latitude: selectedHospital.latitude, longitude: selectedHospital.longitude })
+      .then((route) => { if (active) setRoadRoute(route); })
+      .catch((error: unknown) => { if (active) setRouteError(error instanceof Error ? error.message : 'The road route could not be loaded.'); })
+      .finally(() => { if (active) setRouteLoading(false); });
+    return () => { active = false; };
+  }, [step, selectedHospital, location]);
+
+  const startTrip = async () => {
+    if (!user || !location || !priority || !triage || !selectedMatch?.is_suitable || !selectedHospital || vitalsValidation.errors.length || (vitalsValidation.warnings.length && warningsConfirmedFor !== vitalsWarningSignature)) return;
+    setIsSaving(true);
+    try {
+      const now = new Date().toISOString();
+      const bloodPressureValues = bloodPressureParsed;
+      const caseData: Partial<EmergencyCase> = {
+        dispatcher_name: user.full_name,
+        caller_name: callInfo.unknown_caller ? undefined : callInfo.caller_name || undefined,
+        caller_phone: callInfo.unknown_caller ? undefined : callInfo.caller_phone || undefined,
+        emergency_description: callInfo.emergency_description.trim(),
+        number_of_patients: Number(callInfo.number_of_patients) || 1,
+        additional_notes: callInfo.additional_notes || undefined,
+        triage_category: triage.id,
+        priority_level: priority,
+        required_services: [...requiredServices],
+        triage_notes: triageNotes || undefined,
+        triage_timestamp: now,
+        patient_latitude: location.latitude,
+        patient_longitude: location.longitude,
+        location_address: location.address || undefined,
+        location_accuracy: location.accuracy,
+        vitals: {
+          ...vitals,
+          blood_pressure_systolic: bloodPressureValues?.systolic,
+          blood_pressure_diastolic: bloodPressureValues?.diastolic,
+          time_recorded: now,
+        },
+        status: 'new',
+        timeline: [{ id: `t-${Date.now()}`, event: 'Case Created', timestamp: now, description: 'Emergency case registered by paramedic.' }],
+      };
+      await startDispatch(caseData, selectedHospital.id, user.full_name);
+      toast('success', 'Trip started successfully.');
+      navigate('/dispatch/active');
+    } catch (cause) {
+      toast('error', cause instanceof Error ? cause.message : 'The case could not be started. Please review the details and try again.');
+      setIsSaving(false);
+    }
   };
 
   return (
-    <div>
+    <div className="mx-auto max-w-5xl">
       <PageHeader
-        title="New Emergency Case"
-        description="Register a new emergency and find a suitable hospital."
-        breadcrumbs={[{ label: 'Paramedic Dispatch' }, { label: 'New Emergency Case' }]}
+        title="New Emergency"
+        description="Record the patient, choose a receiving hospital, and start the trip."
+        breadcrumbs={[{ label: 'Paramedic Dispatch' }, { label: 'New Emergency' }]}
       />
 
-      {/* Progress indicator */}
-      <div className="mb-6">
-        <div className="flex items-center justify-between max-w-3xl mx-auto">
-          {steps.map((s, i) => (
-            <div key={s.id} className="flex items-center flex-1 last:flex-none">
-              <div className="flex flex-col items-center gap-1.5">
-                <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${
-                  step > s.id ? 'bg-green-500 text-white' : step === s.id ? 'bg-navy-950 text-white' : 'bg-navy-50 text-navy-400'
-                }`}>
-                  {step > s.id ? <Check size={18} /> : s.icon}
-                </div>
-                <span className={`text-xs font-medium ${step >= s.id ? 'text-navy-800' : 'text-navy-300'}`}>{s.label}</span>
-              </div>
-              {i < steps.length - 1 && <div className={`flex-1 h-0.5 mx-2 -mt-5 ${step > s.id ? 'bg-green-500' : 'bg-navy-50'}`} />}
-            </div>
-          ))}
-        </div>
-      </div>
+      <nav aria-label="Emergency workflow progress" className="mb-5 rounded-xl border border-navy-50 bg-white p-3 shadow-card">
+        <ol className="grid grid-cols-5 gap-1">
+          {workflowSteps.map(({ id, label, icon: Icon }) => {
+            const completed = step > id;
+            const current = step === id;
+            return (
+              <li key={id}>
+                <button
+                  type="button"
+                  onClick={() => completed && setStep(id)}
+                  disabled={!completed}
+                  aria-current={current ? 'step' : undefined}
+                  className={`flex min-h-12 w-full items-center justify-center gap-1.5 rounded-lg px-1.5 text-[11px] font-medium transition sm:gap-2 sm:px-3 sm:text-sm ${current ? 'bg-navy-950 text-white' : completed ? 'bg-green-50 text-green-800 hover:bg-green-100' : 'bg-navy-50/60 text-navy-400'}`}
+                >
+                  {completed ? <Check size={15} /> : <Icon size={15} />}
+                  <span className="truncate">{label}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      </nav>
 
-      <Card className="max-w-3xl mx-auto">
-        <CardBody>
-          {/* Step 1: Hotline Call */}
+      <Card>
+        <CardBody className="p-4 sm:p-6">
           {step === 1 && (
-            <div className="space-y-4 animate-fade-in">
-              <div className="flex items-center gap-2 mb-2"><Phone size={18} className="text-navy-600" /><h3 className="text-base font-semibold text-navy-950">Hotline Call Information</h3></div>
-              <div className="p-3 rounded-lg bg-navy-50/30 text-sm text-navy-500">
-                <p><span className="font-medium">Case Reference:</span> Auto-generated on save</p>
-                <p><span className="font-medium">Call Time:</span> {new Date().toLocaleString()}</p>
-                <p><span className="font-medium">Dispatcher:</span> {user?.full_name}</p>
+            <section className="space-y-5" aria-labelledby="vitals-step-title">
+              <div>
+                <h2 id="vitals-step-title" className="flex items-center gap-2 text-lg font-semibold text-navy-950"><HeartPulse size={19} className="text-accent" />Patient vitals</h2>
+                <p className="mt-1 text-sm text-navy-500">Record measurements that are available. Vitals may be left blank if not yet taken.</p>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Input label="Caller Name (optional)" value={callInfo.caller_name} onChange={(e) => setCallInfo({ ...callInfo, caller_name: e.target.value })} disabled={callInfo.unknown_caller} placeholder="Caller name" />
-                <Input label="Caller Phone (optional)" value={callInfo.caller_phone} onChange={(e) => setCallInfo({ ...callInfo, caller_phone: e.target.value })} disabled={callInfo.unknown_caller} placeholder="+254 ..." />
+              <Textarea
+                label="Incident summary"
+                value={callInfo.emergency_description}
+                onChange={(event) => setCallInfo({ ...callInfo, emergency_description: event.target.value })}
+                placeholder="Briefly describe what happened"
+                required
+                rows={2}
+              />
+              <VoiceVitalsRecorder onTranscript={(text) => {
+                setVoiceTranscript((current) => [current.trim(), text].filter(Boolean).join('\n'));
+                applyVoiceText(text, true);
+              }} />
+              {voiceTranscript && <div className="space-y-2 rounded-lg border border-navy-100 p-3"><Textarea label="Recognized transcript (editable)" value={voiceTranscript} onChange={(event) => setVoiceTranscript(event.target.value)} rows={3} /><Button type="button" variant="secondary" size="sm" onClick={() => applyVoiceText(voiceTranscript, false)}>Apply transcript corrections to fields</Button><p className="text-xs text-navy-500">Only explicitly labeled measurements are extracted. Review and correct every value before continuing.</p></div>}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <Input label="Temperature" type="number" step="any" value={vitals.temperature ?? ''} onChange={(event) => setVitals({ ...vitals, temperature: event.target.value ? Number(event.target.value) : undefined })} suffix="°C" />
+                <Input label="Heart rate" type="number" value={vitals.heart_rate ?? ''} onChange={(event) => setVitals({ ...vitals, heart_rate: event.target.value ? Number(event.target.value) : undefined })} suffix="bpm" />
+                <Input label="Respiratory rate" type="number" value={vitals.respiratory_rate ?? ''} onChange={(event) => setVitals({ ...vitals, respiratory_rate: event.target.value ? Number(event.target.value) : undefined })} suffix="/min" />
+                <Input label="Blood pressure" type="text" inputMode="numeric" value={bloodPressure} onChange={(event) => {
+                  const next = event.target.value;
+                  setBloodPressure(next);
+                  const parsed = parseBloodPressure(next);
+                  if (parsed) setVitals({ ...vitals, blood_pressure_systolic: parsed.systolic, blood_pressure_diastolic: parsed.diastolic });
+                }} placeholder="120/80" suffix="mmHg" error={bloodPressureError} />
+                <Input label="Oxygen saturation" type="number" value={vitals.oxygen_saturation ?? ''} onChange={(event) => setVitals({ ...vitals, oxygen_saturation: event.target.value ? Number(event.target.value) : undefined })} suffix="%" />
+                <Input label="Glasgow Coma Scale" type="number" min="3" max="15" value={vitals.glasgow_coma_scale ?? ''} onChange={(event) => setVitals({ ...vitals, glasgow_coma_scale: event.target.value ? Number(event.target.value) : undefined })} hint="3–15" />
+                <Input label="Blood glucose" type="number" value={vitals.blood_glucose ?? ''} onChange={(event) => setVitals({ ...vitals, blood_glucose: event.target.value ? Number(event.target.value) : undefined })} suffix="mg/dL" />
               </div>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={callInfo.unknown_caller} onChange={(e) => setCallInfo({ ...callInfo, unknown_caller: e.target.checked })} className="w-4 h-4 rounded border-navy-200 text-accent" />
-                <span className="text-sm text-navy-600">Mark caller information as unknown</span>
-              </label>
-              <Textarea label="Emergency Description" value={callInfo.emergency_description} onChange={(e) => setCallInfo({ ...callInfo, emergency_description: e.target.value })} placeholder="Describe the emergency situation..." />
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Select label="Number of Patients" value={callInfo.number_of_patients} onChange={(e) => setCallInfo({ ...callInfo, number_of_patients: e.target.value })}>
-                  {[1, 2, 3, 4, 5, '5+'].map((n) => <option key={n} value={n}>{n}</option>)}
-                </Select>
-              </div>
-              <Textarea label="Additional Notes (optional)" value={callInfo.additional_notes} onChange={(e) => setCallInfo({ ...callInfo, additional_notes: e.target.value })} placeholder="Any additional information..." />
-            </div>
+              <Textarea label="Additional observations (optional)" value={vitals.additional_observations || ''} onChange={(event) => setVitals({ ...vitals, additional_observations: event.target.value })} placeholder="Visible injuries or other observations" rows={2} />
+              <Textarea label="Vitals notes (optional)" value={vitals.notes || ''} onChange={(event) => setVitals({ ...vitals, notes: event.target.value })} placeholder="Additional notes about recorded measurements" rows={2} />
+              {vitalsValidation.errors.length > 0 && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900" role="alert"><p className="font-semibold">Review invalid measurements</p><ul className="mt-1 list-inside list-disc">{vitalsValidation.errors.map((error) => <li key={error}>{error}</li>)}</ul></div>}
+              {vitalsValidation.warnings.length > 0 && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950" role="alert"><p className="font-semibold">Clinical reference warning</p><ul className="mt-1 list-inside list-disc">{vitalsValidation.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul><p className="mt-2 text-xs">Reference: {CLINICAL_WARNING_SOURCE} This is not a diagnosis or treatment rule.</p><label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={warningsConfirmedFor === vitalsWarningSignature} onChange={(event) => setWarningsConfirmedFor(event.target.checked ? vitalsWarningSignature : '')} className="mt-1" /><span>I reviewed these values and want to continue.</span></label></div>}
+              <p className="text-xs text-navy-500">Hard limits are data plausibility checks, not normal ranges. Patient age is not captured. Clinical flags only cover SpO₂ and temperature, for which the cited guideline specifies the same references for adults and children. Other age-dependent warning thresholds need approval from the responsible medical stakeholders.</p>
+              <details className="rounded-lg border border-navy-50 px-3 py-2.5">
+                <summary className="cursor-pointer text-sm font-medium text-navy-700">Caller and incident details (optional)</summary>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <Input label="Caller name" value={callInfo.caller_name} onChange={(event) => setCallInfo({ ...callInfo, caller_name: event.target.value })} disabled={callInfo.unknown_caller} />
+                  <Input label="Caller phone" type="tel" value={callInfo.caller_phone} onChange={(event) => setCallInfo({ ...callInfo, caller_phone: event.target.value })} disabled={callInfo.unknown_caller} />
+                  <label className="flex items-center gap-2 text-sm text-navy-600 sm:col-span-2">
+                    <input type="checkbox" checked={callInfo.unknown_caller} onChange={(event) => setCallInfo({ ...callInfo, unknown_caller: event.target.checked })} />
+                    Caller is unknown
+                  </label>
+                  <label className="text-sm font-medium text-navy-700">
+                    Number of patients
+                    <select value={callInfo.number_of_patients} onChange={(event) => setCallInfo({ ...callInfo, number_of_patients: event.target.value })} className="input mt-1">
+                      {[1, 2, 3, 4, 5].map((count) => <option key={count} value={count}>{count}</option>)}
+                      <option value="6">6 or more</option>
+                    </select>
+                  </label>
+                  <Textarea label="Additional case notes" value={callInfo.additional_notes} onChange={(event) => setCallInfo({ ...callInfo, additional_notes: event.target.value })} rows={2} />
+                </div>
+              </details>
+            </section>
           )}
 
-          {/* Step 2: Triage */}
           {step === 2 && (
-            <div className="space-y-4 animate-fade-in">
-              <div className="flex items-center gap-2 mb-2"><Stethoscope size={18} className="text-navy-600" /><h3 className="text-base font-semibold text-navy-950">Triage Selection</h3></div>
-              <div className="p-3 rounded-lg bg-amber-50 border border-amber-100 flex items-start gap-2">
-                <AlertCircle size={16} className="text-amber-500 shrink-0 mt-0.5" />
-                <p className="text-xs text-amber-700">These categories are mock configurable values for demonstration. Final triage definitions must be confirmed by qualified emergency medical professionals.</p>
+            <section className="space-y-5" aria-labelledby="priority-step-title">
+              <div>
+                <h2 id="priority-step-title" className="flex items-center gap-2 text-lg font-semibold text-navy-950"><Stethoscope size={19} className="text-accent" />Triage priority</h2>
+                <p className="mt-1 text-sm text-navy-500">Choose the priority used for this case. The existing triage category remains attached to the record.</p>
               </div>
-              <div className="space-y-3">
-                {triageCategories.map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => setTriage({ ...triage, category: t.id })}
-                    className={`w-full text-left p-4 rounded-xl border-2 transition-all ${
-                      triage.category === t.id ? `border-${t.color} bg-${t.bgColor}` : 'border-navy-50 hover:border-navy-100'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className={`w-5 h-5 rounded-full border-2 ${triage.category === t.id ? `bg-${t.color} border-${t.color}` : 'border-navy-200'}`}>
-                        {triage.category === t.id && <Check size={12} className="text-white m-auto" />}
-                      </div>
-                      <div className="flex-1">
-                        <div className="flex items-center gap-2">
-                          <div className={`w-3 h-3 rounded-full bg-${t.color}`} />
-                          <span className="text-sm font-semibold text-navy-950">{t.label}</span>
-                          <span className="text-xs text-navy-400">Priority {t.priority}</span>
-                        </div>
-                        <p className="text-xs text-navy-500 mt-1">{t.description}</p>
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-              <Textarea label="Dispatcher Notes (optional)" value={triage.notes} onChange={(e) => setTriage({ ...triage, notes: e.target.value })} placeholder="Additional triage observations..." />
-            </div>
+              <TriagePrioritySelector value={priority} onChange={(value) => {
+                setPriority(value);
+                setSelectedHospitalId(null);
+              }} />
+              <Textarea label="Triage notes (optional)" value={triageNotes} onChange={(event) => setTriageNotes(event.target.value)} placeholder="Brief supporting notes" rows={2} />
+              <fieldset>
+                <legend className="text-sm font-semibold text-navy-800">Required hospital services (optional)</legend>
+                <p className="mb-2 mt-1 text-xs text-navy-500">Select only services known to be required. Matching will not infer clinical needs from the incident summary.</p>
+                {availableServiceNames.length ? (
+                  <div className="flex flex-wrap gap-2">
+                    {availableServiceNames.map((service) => {
+                      const checked = requiredServices.includes(service);
+                      return (
+                        <label key={service} className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition ${checked ? 'border-accent bg-accent/10 text-navy-900' : 'border-navy-100 text-navy-600 hover:bg-navy-50'}`}>
+                          <input type="checkbox" checked={checked} onChange={() => toggleRequiredService(service)} className="accent-indigo-600" />
+                          {service}
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : <p className="text-sm text-navy-400">No hospital services are registered yet.</p>}
+              </fieldset>
+            </section>
           )}
 
-          {/* Step 3: Location */}
           {step === 3 && (
-            <div className="space-y-4 animate-fade-in">
-              <div className="flex items-center gap-2 mb-2"><MapPin size={18} className="text-navy-600" /><h3 className="text-base font-semibold text-navy-950">Patient Location</h3></div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Input label="Latitude" type="number" step="any" value={location.latitude} onChange={(e) => setLocation({ ...location, latitude: e.target.value })} placeholder="-1.3009" hint="Range: -90 to 90" />
-                <Input label="Longitude" type="number" step="any" value={location.longitude} onChange={(e) => setLocation({ ...location, longitude: e.target.value })} placeholder="36.8077" hint="Range: -180 to 180" />
+            <section className="space-y-4" aria-labelledby="location-step-title">
+              <div>
+                <h2 id="location-step-title" className="flex items-center gap-2 text-lg font-semibold text-navy-950"><MapPin size={19} className="text-accent" />Patient location</h2>
+                <p className="mt-1 text-sm text-navy-500">Search for a place, use GPS, or tap and drag the pin to the pickup point.</p>
               </div>
-              <Input label="Location Address (optional)" value={location.address} onChange={(e) => setLocation({ ...location, address: e.target.value })} placeholder="Street, area, landmark" />
-              <Select label="Location Accuracy" value={location.accuracy} onChange={(e) => setLocation({ ...location, accuracy: e.target.value })}>
-                <option value="high">High (GPS confirmed)</option>
-                <option value="medium">Medium (Approximate)</option>
-                <option value="low">Low (Estimated)</option>
-              </Select>
-              <Textarea label="Additional Location Notes (optional)" value={location.notes} onChange={(e) => setLocation({ ...location, notes: e.target.value })} placeholder="Landmarks, directions, access notes..." />
-              {location.latitude && location.longitude && (
-                <MapPlaceholder
-                  latitude={parseFloat(location.latitude)}
-                  longitude={parseFloat(location.longitude)}
-                  markers={[
-                    { lat: parseFloat(location.latitude), lon: parseFloat(location.longitude), label: 'Patient', type: 'patient' as const },
-                    ...mockService.getActiveHospitals().slice(0, 3).map((h) => ({ lat: h.latitude, lon: h.longitude, label: h.name, type: 'hospital' as const })),
-                  ]}
-                  height="h-56"
-                />
-              )}
-            </div>
+              <Suspense fallback={<div className="h-[360px] animate-pulse rounded-xl border border-navy-100 bg-navy-50" role="status">Loading map…</div>}>
+                <LocationMap value={location} onChange={updateLocation} />
+              </Suspense>
+              {!location && <p className="text-sm font-medium text-amber-800" role="status">Select a patient location to continue.</p>}
+            </section>
           )}
 
-          {/* Step 4: Vitals */}
           {step === 4 && (
-            <div className="space-y-4 animate-fade-in">
-              <div className="flex items-center gap-2 mb-2"><Heart size={18} className="text-navy-600" /><h3 className="text-base font-semibold text-navy-950">Patient Vitals</h3></div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                <Input label="Temperature" type="number" step="any" value={vitals.temperature ?? ''} onChange={(e) => setVitals({ ...vitals, temperature: e.target.value ? parseFloat(e.target.value) : undefined })} suffix="°C" />
-                <Input label="Heart Rate" type="number" value={vitals.heart_rate ?? ''} onChange={(e) => setVitals({ ...vitals, heart_rate: e.target.value ? parseInt(e.target.value) : undefined })} suffix="bpm" />
-                <Input label="Respiratory Rate" type="number" value={vitals.respiratory_rate ?? ''} onChange={(e) => setVitals({ ...vitals, respiratory_rate: e.target.value ? parseInt(e.target.value) : undefined })} suffix="/min" />
-                <Input label="Blood Pressure (Systolic)" type="number" value={vitals.blood_pressure_systolic ?? ''} onChange={(e) => setVitals({ ...vitals, blood_pressure_systolic: e.target.value ? parseInt(e.target.value) : undefined })} suffix="mmHg" />
-                <Input label="Blood Pressure (Diastolic)" type="number" value={vitals.blood_pressure_diastolic ?? ''} onChange={(e) => setVitals({ ...vitals, blood_pressure_diastolic: e.target.value ? parseInt(e.target.value) : undefined })} suffix="mmHg" />
-                <Input label="Oxygen Saturation" type="number" value={vitals.oxygen_saturation ?? ''} onChange={(e) => setVitals({ ...vitals, oxygen_saturation: e.target.value ? parseInt(e.target.value) : undefined })} suffix="%" />
-                <Input label="Glasgow Coma Scale" type="number" value={vitals.glasgow_coma_scale ?? ''} onChange={(e) => setVitals({ ...vitals, glasgow_coma_scale: e.target.value ? parseInt(e.target.value) : undefined })} hint="3-15" />
-                <Input label="Blood Glucose (optional)" type="number" value={vitals.blood_glucose ?? ''} onChange={(e) => setVitals({ ...vitals, blood_glucose: e.target.value ? parseInt(e.target.value) : undefined })} suffix="mg/dL" />
-                <Select label="Source of Vitals" value={vitals.source} onChange={(e) => setVitals({ ...vitals, source: e.target.value })}>
-                  <option>On-scene paramedic</option>
-                  <option>Phone assessment</option>
-                  <option>Bystander report</option>
-                  <option>Self-reported</option>
-                </Select>
+            <section className="space-y-4" aria-labelledby="hospital-step-title">
+              <div>
+                <h2 id="hospital-step-title" className="text-lg font-semibold text-navy-950">Hospital matching</h2>
+                <p className="mt-1 text-sm text-navy-500">Compare registered hospitals and explicitly select a suitable destination.</p>
               </div>
-              <Textarea label="Additional Observations" value={vitals.additional_observations} onChange={(e) => setVitals({ ...vitals, additional_observations: e.target.value })} placeholder="Visible injuries, patient behavior, etc." />
-              <Textarea label="Vitals Notes (optional)" value={vitals.notes} onChange={(e) => setVitals({ ...vitals, notes: e.target.value })} placeholder="Additional clinical notes..." />
-              <div className="p-3 rounded-lg bg-navy-50/30 text-xs text-navy-500">
-                <AlertCircle size={14} className="inline mr-1.5" />
-                This system does not diagnose patients or make clinical conclusions. Vitals are recorded for hospital coordination only.
-              </div>
-            </div>
+              {hospitals.loading || hospitals.error ? <DispatchDataState loading={hospitals.loading} error={hospitals.error} retry={hospitals.retry} /> : hospitals.data.filter((hospital) => hospital.partner_status === 'active').length === 0 ? <DispatchDataState loading={false} error={null} retry={hospitals.retry} empty="No active hospitals are available in Firestore yet." /> : <HospitalMatchList matches={matches} selectedHospitalId={selectedHospitalId} onSelect={selectHospital} requiredServices={requiredServices} />}
+              {selectedMatch && !selectedMatch.is_suitable && <p className="text-sm text-red-700" role="status">This hospital does not meet all recorded availability and suitability checks.</p>}
+              <p className="rounded-lg bg-navy-50/70 p-3 text-xs text-navy-600">The percentage is an equal-weight comparison score based only on the displayed factors. It is not a probability of treatment success or survival. Distance is straight-line distance; no road travel time is available.</p>
+            </section>
           )}
 
-          {/* Step 5: Summary */}
-          {step === 5 && (
-            <div className="space-y-4 animate-fade-in">
-              <div className="flex items-center gap-2 mb-2"><Check size={18} className="text-navy-600" /><h3 className="text-base font-semibold text-navy-950">Case Summary</h3></div>
-              <div className="p-3 rounded-lg bg-amber-50 border border-amber-100 flex items-start gap-2">
-                <AlertCircle size={16} className="text-amber-500 shrink-0 mt-0.5" />
-                <p className="text-xs text-amber-700">Please review all information carefully before proceeding to hospital matching. Incorrect data may affect matching results.</p>
+          {step === 5 && selectedMatch && selectedHospital && location && (
+            <section className="space-y-5" aria-labelledby="start-trip-title">
+              <div>
+                <h2 id="start-trip-title" className="text-lg font-semibold text-navy-950">Confirm and start trip</h2>
+                <p className="mt-1 text-sm text-navy-500">Review the road route and hospital destination, then start the trip.</p>
               </div>
-              <div className="space-y-4">
-                <div><h4 className="text-sm font-semibold text-navy-800 mb-2 pb-1 border-b border-navy-50">Call Information</h4>
-                  <dl className="text-sm space-y-1">
-                    <div className="flex justify-between"><dt className="text-navy-400">Caller</dt><dd className="text-navy-700">{callInfo.caller_name || 'Unknown'}</dd></div>
-                    <div className="flex justify-between"><dt className="text-navy-400">Phone</dt><dd className="text-navy-700">{callInfo.caller_phone || 'Unknown'}</dd></div>
-                    <div className="flex justify-between"><dt className="text-navy-400">Description</dt><dd className="text-navy-700">{callInfo.emergency_description}</dd></div>
-                    <div className="flex justify-between"><dt className="text-navy-400">Patients</dt><dd className="text-navy-700">{callInfo.number_of_patients}</dd></div>
-                  </dl>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-navy-100 p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-navy-500">Patient pickup</p>
+                  <p className="mt-1 text-sm font-semibold text-navy-900">{location.address || 'Selected map point'}</p>
+                  <p className="font-mono text-xs text-navy-500">{location.latitude.toFixed(5)}, {location.longitude.toFixed(5)}</p>
                 </div>
-                <div><h4 className="text-sm font-semibold text-navy-800 mb-2 pb-1 border-b border-navy-50">Triage</h4>
-                  <dl className="text-sm space-y-1">
-                    <div className="flex justify-between"><dt className="text-navy-400">Category</dt><dd className="text-navy-700">{triageCategories.find((t) => t.id === triage.category)?.label || 'Not selected'}</dd></div>
-                    <div className="flex justify-between"><dt className="text-navy-400">Notes</dt><dd className="text-navy-700">{triage.notes || 'None'}</dd></div>
-                  </dl>
+                <div className="rounded-lg border border-navy-100 p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-navy-500">Hospital destination</p>
+                  <p className="mt-1 text-sm font-semibold text-navy-900">{selectedHospital.name} · Level {selectedHospital.level}</p>
+                  <p className="text-xs text-navy-500">{selectedHospital.location}</p>
                 </div>
-                <div><h4 className="text-sm font-semibold text-navy-800 mb-2 pb-1 border-b border-navy-50">Patient Location</h4>
-                  <dl className="text-sm space-y-1">
-                    <div className="flex justify-between"><dt className="text-navy-400">Coordinates</dt><dd className="text-navy-700 font-mono">{location.latitude}, {location.longitude}</dd></div>
-                    <div className="flex justify-between"><dt className="text-navy-400">Address</dt><dd className="text-navy-700">{location.address || 'Not provided'}</dd></div>
-                    <div className="flex justify-between"><dt className="text-navy-400">Accuracy</dt><dd className="text-navy-700 capitalize">{location.accuracy}</dd></div>
-                  </dl>
-                </div>
-                <div><h4 className="text-sm font-semibold text-navy-800 mb-2 pb-1 border-b border-navy-50">Vitals</h4>
-                  <dl className="text-sm space-y-1">
-                    <div className="flex justify-between"><dt className="text-navy-400">Heart Rate</dt><dd className="text-navy-700">{vitals.heart_rate ? `${vitals.heart_rate} bpm` : 'Not recorded'}</dd></div>
-                    <div className="flex justify-between"><dt className="text-navy-400">BP</dt><dd className="text-navy-700">{vitals.blood_pressure_systolic ? `${vitals.blood_pressure_systolic}/${vitals.blood_pressure_diastolic}` : 'Not recorded'}</dd></div>
-                    <div className="flex justify-between"><dt className="text-navy-400">O2 Sat</dt><dd className="text-navy-700">{vitals.oxygen_saturation ? `${vitals.oxygen_saturation}%` : 'Not recorded'}</dd></div>
-                  </dl>
-                </div>
-                {callInfo.additional_notes && <div><h4 className="text-sm font-semibold text-navy-800 mb-2 pb-1 border-b border-navy-50">Additional Notes</h4><p className="text-sm text-navy-600">{callInfo.additional_notes}</p></div>}
               </div>
-            </div>
+              <Suspense fallback={<div className="h-[300px] animate-pulse rounded-xl border border-navy-100 bg-navy-50" role="status">Loading map…</div>}>
+                <LocationMap
+                  value={location}
+                  onChange={updateLocation}
+                  destination={{ latitude: selectedHospital.latitude, longitude: selectedHospital.longitude, label: selectedHospital.name }}
+                  route={roadRoute}
+                  selectionEnabled={false}
+                  heightClass="h-[300px]"
+                />
+              </Suspense>
+              {routeLoading && <p className="text-sm text-navy-600" role="status">Calculating driving route…</p>}
+              {routeError && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="status">{routeError} The map still shows the selected pickup and hospital. No route distance or travel time is estimated.</p>}
+              {roadRoute && <div className="grid grid-cols-2 gap-3 sm:max-w-md"><div className="rounded-lg bg-blue-50 p-3"><p className="text-xs text-blue-800">Road distance · OSRM</p><p className="mt-1 text-lg font-semibold text-blue-950">{formatDistance(roadRoute.distanceMeters)}</p></div><div className="rounded-lg bg-blue-50 p-3"><p className="text-xs text-blue-800">Estimated driving time</p><p className="mt-1 text-lg font-semibold text-blue-950">{formatDuration(roadRoute.durationSeconds)}</p></div></div>}
+              <p className="text-xs text-navy-400">Route geometry and estimates come from the configured OSRM routing service. The public project demo endpoint is for development, not a guaranteed production service. Map data © OpenStreetMap contributors.</p>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-lg bg-navy-50/60 p-3">
+                  <p className="text-xs text-navy-500">Incident summary</p>
+                  <p className="mt-1 text-sm font-medium text-navy-900">{callInfo.emergency_description}</p>
+                  <p className="mt-2 text-xs text-navy-600">{callInfo.number_of_patients} patient{callInfo.number_of_patients === '1' ? '' : 's'} · Caller: {callInfo.unknown_caller ? 'Unknown' : callInfo.caller_name || 'Not provided'}{!callInfo.unknown_caller && callInfo.caller_phone ? ` · ${callInfo.caller_phone}` : ''}</p>
+                  {callInfo.additional_notes && <p className="mt-1 text-xs text-navy-600">{callInfo.additional_notes}</p>}
+                </div>
+                <div className="rounded-lg bg-navy-50/60 p-3"><p className="text-xs text-navy-500">Priority</p><p className="mt-1 text-sm font-medium text-navy-900">{priority} · {triage?.label}</p>{triageNotes && <p className="mt-1 text-xs text-navy-600">{triageNotes}</p>}</div>
+                <div className="rounded-lg bg-navy-50/60 p-3"><p className="text-xs text-navy-500">Suitability score</p><p className="mt-1 text-sm font-medium text-navy-900">{selectedMatch.match_percentage}% · {selectedMatch.distance_km} km straight-line</p></div>
+              </div>
+              <div className="flex flex-wrap gap-2" aria-label="Selected case information">
+                {requiredServices.map((service) => <Badge key={service}>{service}</Badge>)}
+                {vitals.temperature !== undefined && <Badge>Temp {vitals.temperature}{vitals.temperature_unit}</Badge>}
+                {vitals.heart_rate !== undefined && <Badge>HR {vitals.heart_rate} bpm</Badge>}
+                {vitals.respiratory_rate !== undefined && <Badge>RR {vitals.respiratory_rate}/min</Badge>}
+                {bloodPressureParsed && <Badge>BP {bloodPressureParsed.systolic}/{bloodPressureParsed.diastolic}</Badge>}
+                {vitals.oxygen_saturation !== undefined && <Badge>O₂ {vitals.oxygen_saturation}%</Badge>}
+                {vitals.glasgow_coma_scale !== undefined && <Badge>GCS {vitals.glasgow_coma_scale}</Badge>}
+                {vitals.blood_glucose !== undefined && <Badge>Glucose {vitals.blood_glucose} mg/dL</Badge>}
+              </div>
+            </section>
           )}
 
-          {/* Navigation */}
-          <div className="flex items-center justify-between mt-6 pt-4 border-t border-navy-50">
-            <Button variant="secondary" onClick={() => step > 1 ? setStep(step - 1) : navigate('/dispatch/cases')} disabled={step === 1 && false}>
-              <ChevronLeft size={16} /> {step > 1 ? 'Back' : 'Cancel'}
+          <div className="mt-6 flex items-center justify-between border-t border-navy-50 pt-4">
+            <Button variant="secondary" onClick={() => step > 1 ? setStep(step - 1) : navigate('/dispatch/active')}>
+              <ChevronLeft size={16} />{step === 1 ? 'Cancel' : 'Back'}
             </Button>
             {step < 5 ? (
               <Button onClick={() => setStep(step + 1)} disabled={!canProceed()}>
-                Next <ChevronRight size={16} />
+                Continue<ChevronRight size={16} />
               </Button>
             ) : (
-              <Button onClick={handleSave}><Check size={16} /> Save & Match Hospital</Button>
+              <Button onClick={() => void startTrip()} disabled={!canProceed() || isSaving}>
+                <Check size={16} />{isSaving ? 'Starting…' : 'Start trip'}
+              </Button>
             )}
           </div>
         </CardBody>

@@ -38,7 +38,7 @@ export function BedAvailabilityPage() {
 
   const doSave = () => {
     mockService.updateBedAvailability(hospital.id, parseInt(newAvailable));
-    mockService.addActivityLog({ user: user?.full_name || 'Unknown', role: 'health_partner', action: 'Bed Availability Updated', description: `Updated available beds at ${hospital.name} to ${newAvailable}.`, status: 'info' });
+    mockService.addActivityLog({ user: user?.full_name || 'Unknown', role: 'healthpartner', action: 'Bed Availability Updated', description: `Updated available beds at ${hospital.name} to ${newAvailable}.`, status: 'info' });
     toast('success', 'Bed availability updated successfully.');
     setNewAvailable('');
     setRefresh((r) => r + 1);

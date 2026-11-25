@@ -7,20 +7,22 @@ import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Modal';
 import { useState } from 'react';
 import { useToast } from '@/components/ui/Toast';
-import { useAuth } from '@/context/AuthContext';
-import { mockService } from '@/services/mockService';
-import { ambulanceStatusLabels } from '@/data/mockData';
+import { useDispatchCase, useDispatchHospitals } from '@/hooks/useDispatchData';
+import { DispatchDataState } from '@/components/dispatch/DispatchDataState';
+import { ambulanceStatusLabels } from '@/data/dispatchConstants';
+import { assignDispatchAmbulance, unassignDispatchAmbulance } from '@/services/dispatchFirestore';
 import type { Ambulance } from '@/types';
 export function AmbulanceAssignmentPage() {
   const { caseId } = useParams<{ caseId: string }>();
   const navigate = useNavigate();
-  const { user } = useAuth();
   const { toast } = useToast();
   const [confirmAssign, setConfirmAssign] = useState<Ambulance | null>(null);
-  const [refresh, setRefresh] = useState(0);
+  const liveCase = useDispatchCase(caseId);
+  const liveHospitals = useDispatchHospitals();
+  const emergencyCase = liveCase.data;
+  const hospital = emergencyCase?.assigned_hospital_id ? liveHospitals.data.find((item) => item.id === emergencyCase.assigned_hospital_id) : undefined;
 
-  const emergencyCase = caseId ? mockService.getEmergencyCaseById(caseId) : undefined;
-  const hospital = emergencyCase?.assigned_hospital_id ? mockService.getHospitalById(emergencyCase.assigned_hospital_id) : undefined;
+  if (liveCase.loading || liveHospitals.loading || liveCase.error || liveHospitals.error) return <DispatchDataState loading={liveCase.loading || liveHospitals.loading} error={liveCase.error || liveHospitals.error} retry={() => { liveCase.retry(); liveHospitals.retry(); }} />;
 
   if (!emergencyCase || !hospital) {
     return <div><PageHeader title="Ambulance Assignment" /><Card><CardBody><p className="text-sm text-navy-400 text-center py-8">No hospital confirmed for this case.</p></CardBody></Card></div>;
@@ -29,22 +31,16 @@ export function AmbulanceAssignmentPage() {
   const availableAmbulances = hospital.ambulances.filter((a) => a.status === 'available');
   const currentAmbulance = emergencyCase.assigned_ambulance_id ? hospital.ambulances.find((a) => a.id === emergencyCase.assigned_ambulance_id) : null;
 
-  const handleAssign = (amb: Ambulance) => {
-    mockService.updateEmergencyCase(emergencyCase.id, { status: 'ambulance_assigned', assigned_ambulance_id: amb.id });
-    mockService.updateAmbulance(hospital.id, amb.id, { status: 'dispatched' });
-    mockService.addTimelineEvent(emergencyCase.id, 'Ambulance Assigned', `${amb.identifier} assigned to case.`);
-    mockService.addActivityLog({ user: user?.full_name || 'Unknown', role: 'paramedic', action: 'Ambulance Assigned', description: `Assigned ${amb.identifier} to case ${emergencyCase.case_reference}.`, status: 'success' });
-    toast('success', `${amb.identifier} assigned successfully.`);
-    setRefresh((r) => r + 1);
+  const handleAssign = async (amb: Ambulance) => {
+    try { await assignDispatchAmbulance(emergencyCase.id, hospital.id, amb.id); toast('success', `${amb.identifier} assigned successfully.`); }
+    catch (cause) { toast('error', cause instanceof Error ? cause.message : 'Ambulance could not be assigned.'); }
     setConfirmAssign(null);
   };
 
-  const handleReassign = () => {
+  const handleReassign = async () => {
     if (currentAmbulance) {
-      mockService.updateAmbulance(hospital.id, currentAmbulance.id, { status: 'available' });
-      mockService.updateEmergencyCase(emergencyCase.id, { assigned_ambulance_id: undefined, status: 'hospital_confirmed' });
-      toast('success', 'Ambulance unassigned. Select a new ambulance.');
-      setRefresh((r) => r + 1);
+      try { await unassignDispatchAmbulance(emergencyCase.id, hospital.id, currentAmbulance.id); toast('success', 'Ambulance unassigned. Select a new ambulance.'); }
+      catch (cause) { toast('error', cause instanceof Error ? cause.message : 'Ambulance could not be unassigned.'); }
     }
   };
 
@@ -131,7 +127,7 @@ export function AmbulanceAssignmentPage() {
       <ConfirmDialog
         open={!!confirmAssign}
         onClose={() => setConfirmAssign(null)}
-        onConfirm={() => confirmAssign && handleAssign(confirmAssign)}
+        onConfirm={() => confirmAssign && void handleAssign(confirmAssign)}
         title="Assign Ambulance"
         message={`Assign ${confirmAssign?.identifier} to case ${emergencyCase.case_reference}?`}
         confirmLabel="Assign"

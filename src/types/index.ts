@@ -1,4 +1,4 @@
-export type UserRole = 'super_admin' | 'health_partner' | 'paramedic';
+export type UserRole = 'superadmin' | 'healthpartner' | 'paramedic';
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
 
@@ -54,6 +54,9 @@ export interface User {
   status: ApprovalStatus;
   hospital_id?: string;
   professional_registration?: string;
+  requested_hospital_id?: string;
+  application_notes?: string;
+  deleted?: boolean;
   registration_date: string;
   last_login?: string;
   avatar_color: string;
@@ -106,6 +109,7 @@ export interface EmergencyCase {
   additional_notes?: string;
   triage_category: TriageCategory;
   priority_level: number;
+  required_services?: string[];
   triage_notes?: string;
   triage_timestamp: string;
   patient_latitude: number;
@@ -133,7 +137,6 @@ export interface PatientVitals {
   glasgow_coma_scale?: number;
   blood_glucose?: number;
   additional_observations?: string;
-  source: string;
   time_recorded: string;
   notes?: string;
 }
@@ -164,6 +167,7 @@ export interface ActivityLog {
   description: string;
   timestamp: string;
   status: 'success' | 'warning' | 'error' | 'info';
+  affected_id?: string;
 }
 
 export interface HospitalMatch {
@@ -175,4 +179,12 @@ export interface HospitalMatch {
   ambulances_available: number;
   is_suitable: boolean;
   reasons: string[];
+  match_percentage: number;
+  score_factors: MatchScoreFactor[];
+}
+
+export interface MatchScoreFactor {
+  label: string;
+  score: number | null;
+  detail: string;
 }

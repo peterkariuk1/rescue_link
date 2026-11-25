@@ -2,9 +2,9 @@ import { useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import {
   LayoutDashboard, Building2, UserCheck, Users, Activity,
-  Ambulance, Siren, MapPin, Bell, Settings, LogOut,
-  Menu, X, ChevronLeft, Stethoscope, BedDouble, FileText,
-  ClipboardList, History, Plus, ShieldCheck,
+  Ambulance, Siren, Bell, Settings, LogOut,
+  Menu, X, ChevronLeft, Stethoscope, BedDouble,
+  History, Plus, ShieldCheck,
 } from 'lucide-react';
 import { useAuth, getDashboardPath } from '@/context/AuthContext';
 import { Logo } from '@/components/ui/Logo';
@@ -18,14 +18,14 @@ interface NavItem {
 }
 
 const navByRole: Record<UserRole, NavItem[]> = {
-  super_admin: [
+  superadmin: [
     { label: 'Dashboard', icon: <LayoutDashboard size={18} />, path: '/admin/dashboard' },
     { label: 'Health Partners', icon: <Building2 size={18} />, path: '/admin/hospitals' },
-    { label: 'Paramedic Approvals', icon: <UserCheck size={18} />, path: '/admin/approvals' },
+    { label: 'User Approvals', icon: <UserCheck size={18} />, path: '/admin/approvals' },
     { label: 'User Management', icon: <Users size={18} />, path: '/admin/users' },
     { label: 'Activity Logs', icon: <Activity size={18} />, path: '/admin/activity' },
   ],
-  health_partner: [
+  healthpartner: [
     { label: 'Dashboard', icon: <LayoutDashboard size={18} />, path: '/hospital/dashboard' },
     { label: 'Hospital Profile', icon: <Building2 size={18} />, path: '/hospital/profile' },
     { label: 'Services', icon: <Stethoscope size={18} />, path: '/hospital/services' },
@@ -33,17 +33,17 @@ const navByRole: Record<UserRole, NavItem[]> = {
     { label: 'Ambulances', icon: <Ambulance size={18} />, path: '/hospital/ambulances' },
   ],
   paramedic: [
-    { label: 'Dashboard', icon: <LayoutDashboard size={18} />, path: '/dispatch/dashboard' },
-    { label: 'Emergency Cases', icon: <Siren size={18} />, path: '/dispatch/cases' },
     { label: 'New Emergency', icon: <Plus size={18} />, path: '/dispatch/new-case' },
     { label: 'Active Dispatches', icon: <Ambulance size={18} />, path: '/dispatch/active' },
+    { label: 'Emergency Cases', icon: <Siren size={18} />, path: '/dispatch/cases' },
     { label: 'Dispatch History', icon: <History size={18} />, path: '/dispatch/history' },
+    { label: 'Dashboard', icon: <LayoutDashboard size={18} />, path: '/dispatch/dashboard' },
   ],
 };
 
 const roleLabels: Record<UserRole, string> = {
-  super_admin: 'Super Admin',
-  health_partner: 'Health Partner',
+  superadmin: 'Super Admin',
+  healthpartner: 'Health Partner',
   paramedic: 'Paramedic Dispatch',
 };
 

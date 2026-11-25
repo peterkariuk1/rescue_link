@@ -40,7 +40,7 @@ export function ServicesPage() {
       toast('success', 'Service updated successfully.');
     } else {
       mockService.addService(hospital.id, form);
-      mockService.addActivityLog({ user: user?.full_name || 'Unknown', role: 'health_partner', action: 'Service Added', description: `Added service ${form.name} at ${hospital.name}.`, status: 'success' });
+      mockService.addActivityLog({ user: user?.full_name || 'Unknown', role: 'healthpartner', action: 'Service Added', description: `Added service ${form.name} at ${hospital.name}.`, status: 'success' });
       toast('success', 'Service added successfully.');
     }
     setShowForm(false);
