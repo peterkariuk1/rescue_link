@@ -7,7 +7,7 @@ interface MapPlaceholderProps {
     lat: number;
     lon: number;
     label: string;
-    type: 'patient' | 'hospital' | 'ambulance';
+    type: 'patient' | 'hospital';
   }[];
   height?: string;
   className?: string;
@@ -57,7 +57,6 @@ export function MapPlaceholder({
         const colors = {
           patient: 'bg-triage-red border-red-600',
           hospital: 'bg-navy-500 border-navy-700',
-          ambulance: 'bg-accent border-accent',
         };
         return (
           <div

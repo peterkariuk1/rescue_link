@@ -45,7 +45,6 @@ export function ActiveDispatchesPage() {
           </div>
           <select className="input sm:w-44" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="">All Statuses</option>
-            <option value="ambulance_assigned">Ambulance Assigned</option>
             <option value="dispatched">Dispatched</option>
             <option value="in_transit">In Transit</option>
             <option value="arrived">Arrived</option>
@@ -63,7 +62,6 @@ export function ActiveDispatchesPage() {
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Triage</th>
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Location</th>
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Hospital</th>
-                <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Ambulance</th>
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Status</th>
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Elapsed</th>
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Last Update</th>
@@ -74,7 +72,6 @@ export function ActiveDispatchesPage() {
               {cases.map((c) => {
                 const triage = triageCategories.find((t) => t.id === c.triage_category);
                 const hospital = hospitals.data.find((item) => item.id === c.assigned_hospital_id);
-                const ambulance = hospital?.ambulances.find((a) => a.id === c.assigned_ambulance_id);
                 return (
                   <tr key={c.id} className="border-b border-navy-50/50 hover:bg-navy-50/30 cursor-pointer" onClick={() => navigate(`/dispatch/active/${c.id}`)}>
                     <td className="px-4 py-3 text-sm font-medium text-navy-800 flex items-center gap-2">
@@ -84,7 +81,6 @@ export function ActiveDispatchesPage() {
                     <td className="px-4 py-3"><Badge variant={triage?.color === 'triage-red' ? 'triage-red' : triage?.color === 'triage-orange' ? 'triage-orange' : 'info'}>{triage?.label}</Badge></td>
                     <td className="px-4 py-3 text-sm text-navy-500 max-w-[120px] truncate">{c.location_address || `${c.patient_latitude.toFixed(2)}, ${c.patient_longitude.toFixed(2)}`}</td>
                     <td className="px-4 py-3 text-sm text-navy-500">{hospital?.name || '—'}</td>
-                    <td className="px-4 py-3 text-sm text-navy-500">{ambulance?.identifier || '—'}</td>
                     <td className="px-4 py-3"><StatusBadge status={c.status} /></td>
                     <td className="px-4 py-3"><span className="text-sm font-medium text-navy-700 flex items-center gap-1"><Clock size={12} />{elapsed(c.created_time)}</span></td>
                     <td className="px-4 py-3 text-sm text-navy-400">{new Date(c.updated_time).toLocaleTimeString()}</td>
@@ -92,7 +88,7 @@ export function ActiveDispatchesPage() {
                   </tr>
                 );
               })}
-              {cases.length === 0 && <tr><td colSpan={9} className="text-center py-12 text-sm text-navy-400">No active dispatches.</td></tr>}
+              {cases.length === 0 && <tr><td colSpan={8} className="text-center py-12 text-sm text-navy-400">No active dispatches.</td></tr>}
             </tbody>
           </table>
         </div>

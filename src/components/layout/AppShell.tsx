@@ -9,8 +9,9 @@ import {
 import { useAuth, getDashboardPath } from '@/context/AuthContext';
 import { Logo } from '@/components/ui/Logo';
 import type { UserRole } from '@/types';
-import type { ActivityLog } from '@/types';
+import type { ActivityLog, Notification } from '@/types';
 import { subscribeActivity } from '@/services/adminFirebase';
+import { markAllNotificationsRead, markNotificationRead, subscribeUserNotifications } from '@/services/notificationFirestore';
 
 interface NavItem {
   label: string;
@@ -28,6 +29,7 @@ const navByRole: Record<UserRole, NavItem[]> = {
   ],
   healthpartner: [
     { label: 'Dashboard', icon: <LayoutDashboard size={18} />, path: '/hospital/dashboard' },
+    { label: 'Incoming Emergencies', icon: <Siren size={18} />, path: '/hospital/emergencies' },
     { label: 'Hospital Profile', icon: <Building2 size={18} />, path: '/hospital/profile' },
     { label: 'Services', icon: <Stethoscope size={18} />, path: '/hospital/services' },
     { label: 'Bed Availability', icon: <BedDouble size={18} />, path: '/hospital/beds' },
@@ -55,18 +57,20 @@ export function AppShell() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [adminActivity, setAdminActivity] = useState<ActivityLog[]>([]);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [notificationError, setNotificationError] = useState('');
+  const userId = user?.id;
+  const userRole = user?.role;
   useEffect(() => {
-    if (user?.role !== 'superadmin') return;
-    return subscribeActivity(setAdminActivity, () => setAdminActivity([]));
-  }, [user?.role]);
+    if (!userId || !userRole) return;
+    setNotificationError('');
+    if (userRole === 'superadmin') return subscribeActivity((items: ActivityLog[]) => { setNotifications(items.slice(0, 8).map((a) => ({ id: a.id, role: 'superadmin', type: 'system', title: a.action, message: a.description, timestamp: a.timestamp, read: true }))); setNotificationError(''); }, () => setNotificationError('Recent activity is unavailable.'));
+    return subscribeUserNotifications(userId, (items) => { setNotifications(items); setNotificationError(''); }, () => setNotificationError('Notifications are unavailable. Check your connection and try again.'));
+  }, [userId, userRole]);
 
   if (!user) return null;
 
   const navItems = navByRole[user.role] || [];
-  const notifications = user.role === 'superadmin'
-    ? adminActivity.slice(0, 8).map((a) => ({ id: a.id, title: a.action, message: a.description, timestamp: a.timestamp, read: true }))
-    : [];
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   const handleLogout = () => {
@@ -177,15 +181,16 @@ export function AppShell() {
                   <div className="absolute right-0 mt-2 w-80 bg-white rounded-xl shadow-elevated border border-navy-50 z-20 animate-slide-up max-h-96 overflow-y-auto">
                     <div className="p-3 border-b border-navy-50 flex items-center justify-between">
                       <h4 className="text-sm font-semibold text-navy-950">Notifications</h4>
-                      {user.role === 'superadmin' ? <button onClick={() => { navigate('/admin/activity'); setNotifOpen(false); }} className="text-xs text-accent hover:underline">View all activity</button> : <span className="text-xs text-navy-400">Recent updates</span>}
+                      {user.role === 'superadmin' ? <button onClick={() => { navigate('/admin/activity'); setNotifOpen(false); }} className="text-xs text-accent hover:underline">View all activity</button> : <button onClick={() => { void markAllNotificationsRead(notifications).catch(() => setNotificationError('Notifications could not be marked as read.')); }} className="text-xs text-accent hover:underline">Mark all read</button>}
                     </div>
+                    {notificationError && <p className="px-4 py-2 text-xs text-red-700" role="alert">{notificationError}</p>}
                     {notifications.length === 0 ? (
-                      <p className="p-4 text-sm text-navy-400 text-center">No notifications</p>
+                      <p className="p-4 text-sm text-navy-400 text-center">{notificationError ? 'Please try again later.' : 'You’re all caught up.'}</p>
                     ) : (
                       notifications.slice(0, 8).map((n) => (
                         <div
                           key={n.id}
-                          onClick={() => { if (user.role === 'superadmin') navigate('/admin/activity'); setNotifOpen(false); }}
+                          onClick={() => { if (user.role === 'superadmin') navigate('/admin/activity'); else { void markNotificationRead(n.id).catch(() => setNotificationError('This notification could not be marked as read.')); if (n.case_id) navigate(user.role === 'healthpartner' ? `/hospital/emergencies/${n.case_id}` : `/dispatch/active/${n.case_id}`); } setNotifOpen(false); }}
                           className={`p-3 border-b border-navy-50/50 cursor-pointer hover:bg-navy-50/30 ${!n.read ? 'bg-accent/5' : ''}`}
                         >
                           <div className="flex items-start gap-2">

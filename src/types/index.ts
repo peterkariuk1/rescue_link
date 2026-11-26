@@ -84,6 +84,7 @@ export interface EmergencyCase {
   case_reference: string;
   call_received_time: string;
   dispatcher_name: string;
+  dispatcher_uid?: string;
   caller_name?: string;
   caller_phone?: string;
   emergency_description: string;
@@ -129,6 +130,7 @@ export interface TimelineEvent {
   event: string;
   timestamp: string;
   description?: string;
+  actor_uid?: string;
 }
 
 export interface Notification {
@@ -140,6 +142,7 @@ export interface Notification {
   message: string;
   timestamp: string;
   read: boolean;
+  case_id?: string;
 }
 
 export interface ActivityLog {

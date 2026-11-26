@@ -1,20 +1,21 @@
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import { Plus, Pencil, Trash2, Ban, RotateCcw } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
-import { Badge, StatusBadge } from '@/components/ui/Badge';
+import { StatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Input, Textarea, Select } from '@/components/ui/Input';
 import { Modal, ConfirmDialog } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
 import { useAuth } from '@/context/AuthContext';
-import { mockService } from '@/services/mockService';
+import { usePartnerData } from '@/hooks/usePartnerData';
+import { DispatchDataState } from '@/components/dispatch/DispatchDataState';
+import { changeHospitalServiceStatus, removeHospitalService, saveHospitalService } from '@/services/hospitalFirestore';
 import type { HospitalService } from '@/types';
 
 export function ServicesPage() {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [refresh, setRefresh] = useState(0);
   const [showForm, setShowForm] = useState(false);
   const [editingService, setEditingService] = useState<HospitalService | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<HospitalService | null>(null);
@@ -22,47 +23,34 @@ export function ServicesPage() {
   const [confirmResume, setConfirmResume] = useState<HospitalService | null>(null);
   const [form, setForm] = useState({ name: '', description: '', status: 'available' as 'available' | 'suspended' });
 
-  const hospital = useMemo(
-    () => mockService.getHospitals().find((h) => h.id === user?.hospital_id),
-    [user, refresh]
-  );
+  const live = usePartnerData(user?.hospital_id);
+  const hospital = live.hospital;
 
-  if (!hospital) return <div><PageHeader title="Services" /><Card><p className="p-4 text-sm text-navy-400">No hospital assigned.</p></Card></div>;
+  if (live.loading || live.error || !hospital) return <div><PageHeader title="Services" /><DispatchDataState loading={live.loading} error={live.error} retry={live.retry} empty={!live.loading && !live.error ? 'Hospital details are unavailable.' : undefined} /></div>;
 
   const openAdd = () => { setEditingService(null); setForm({ name: '', description: '', status: 'available' }); setShowForm(true); };
   const openEdit = (svc: HospitalService) => { setEditingService(svc); setForm({ name: svc.name, description: svc.description, status: svc.status }); setShowForm(true); };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) { toast('error', 'Service name is required.'); return; }
-    if (editingService) {
-      mockService.updateService(hospital.id, editingService.id, form);
-      toast('success', 'Service updated successfully.');
-    } else {
-      mockService.addService(hospital.id, form);
-      mockService.addActivityLog({ user: user?.full_name || 'Unknown', role: 'healthpartner', action: 'Service Added', description: `Added service ${form.name} at ${hospital.name}.`, status: 'success' });
-      toast('success', 'Service added successfully.');
-    }
-    setShowForm(false);
-    setRefresh((r) => r + 1);
+    try { await saveHospitalService(hospital.id, form, editingService?.id); toast('success', editingService ? 'Service updated.' : 'Service added.'); setShowForm(false); }
+    catch (cause) { toast('error', cause instanceof Error ? cause.message : 'Service could not be saved.'); }
   };
 
-  const handleDelete = (svc: HospitalService) => {
-    mockService.deleteService(hospital.id, svc.id);
-    toast('success', `${svc.name} has been deleted.`);
-    setRefresh((r) => r + 1);
+  const handleDelete = async (svc: HospitalService) => {
+    try { await removeHospitalService(hospital.id, svc.id); toast('success', `${svc.name} was removed.`); setConfirmDelete(null); }
+    catch (cause) { toast('error', cause instanceof Error ? cause.message : 'Service could not be removed.'); }
   };
 
-  const handleSuspend = (svc: HospitalService) => {
-    mockService.updateService(hospital.id, svc.id, { status: 'suspended' });
-    toast('success', `${svc.name} has been suspended.`);
-    setRefresh((r) => r + 1);
+  const handleSuspend = async (svc: HospitalService) => {
+    try { await changeHospitalServiceStatus(hospital.id, svc.id, 'suspended'); toast('success', `${svc.name} is unavailable.`); setConfirmSuspend(null); }
+    catch (cause) { toast('error', cause instanceof Error ? cause.message : 'Service availability could not be updated.'); }
   };
 
-  const handleResume = (svc: HospitalService) => {
-    mockService.updateService(hospital.id, svc.id, { status: 'available' });
-    toast('success', `${svc.name} is now available.`);
-    setRefresh((r) => r + 1);
+  const handleResume = async (svc: HospitalService) => {
+    try { await changeHospitalServiceStatus(hospital.id, svc.id, 'available'); toast('success', `${svc.name} is available.`); setConfirmResume(null); }
+    catch (cause) { toast('error', cause instanceof Error ? cause.message : 'Service availability could not be updated.'); }
   };
 
   return (

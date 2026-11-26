@@ -7,15 +7,33 @@ This application uses the existing Firebase Web SDK and Firestore database. It d
 1. Confirm that the existing Firebase project and Firestore database are the intended environments. Back up current data before deploying rules.
 2. Review/migrate user documents to `users/{Firebase Auth UID}` with the exact role values `superadmin`, `healthpartner`, or `paramedic`; statuses are `pending`, `approved`, `rejected`, and `suspended`. New registrations store a `P#` plus six-digit `professional_registration`, an E.164 `phone`, and matching `phone_country_code` and `phone_national_number` fields.
 3. Populate `partnerDirectory/{hospitalId}` with only the public `name`, `location`, and `status` (`active` or `suspended`) fields for each partner. The registration screen reads this limited directory; it must not expose complete hospital operations data publicly.
-4. Ensure partner operational records use `hospitals/{hospitalId}`, emergency cases use `emergencyCases/{caseId}`, audit events use `activityLogs/{logId}`, and invitations use `partnerInvitations/{encodeURIComponent(lowercaseEmail)}`. Existing records need a reviewed migration; do not copy demo records as trusted accounts.
-5. Install the Firebase CLI as a separate developer tool (it is not an app dependency), then deploy only Firestore rules after checking the current operational schema. From the project root, select the confirmed Firebase project and run:
+4. Ensure partner operational records use `hospitals/{hospitalId}`, emergency cases use `emergencyCases/{caseId}`, audit events use `activityLogs/{logId}`, private notifications use `notifications/{notificationId}`, and invitations use `partnerInvitations/{encodeURIComponent(lowercaseEmail)}`. Existing records need a reviewed migration; do not copy demo records as trusted accounts.
+5. Install the Firebase CLI as a separate developer tool (it is not an app dependency), then deploy Firestore rules and indexes after checking the current operational schema. From the project root, select the confirmed Firebase project and run:
 
 ```sh
 firebase use <confirmed-project-id>
-firebase deploy --only firestore:rules
+firebase deploy --only firestore:rules,firestore:indexes
 ```
 
-The application writes through the Firebase client SDK. Rules allow applicants to create only their own pending profile, allow users to update only their server-timestamped `last_login`, and authorize Super Admin changes against the trusted profile. Pending, rejected, suspended, and deleted users cannot read protected operational data. An approved Health Partner profile must have `hospital_id` matching an active `hospitals/{hospitalId}` record whose `admin_id` is that user's Firebase UID. Existing approved Health Partner records should be checked for this matching pair; the app reports missing or invalid associations instead of guessing from form state. Health Partner pages remain on their existing data source in this change. The initial role is never granted by public registration.
+The application writes through the Firebase client SDK. Rules allow applicants to create only their own pending profile, allow users to update only their server-timestamped `last_login`, and authorize Super Admin changes against the trusted profile. Pending, rejected, suspended, and deleted users cannot read protected operational data. An approved Health Partner profile must have `hospital_id` matching an active `hospitals/{hospitalId}` record whose `admin_id` is that user's Firebase UID. Existing approved Health Partner records should be checked for this matching pair; the app reports missing or invalid associations instead of guessing from form state. The initial role is never granted by public registration.
+
+## Live application data and dispatch
+
+Operational hospital, user, case, activity, and notification screens read and write Firestore. Deploy both the rules and composite indexes in `firestore.rules` and `firestore.indexes.json` using `firebase deploy --only firestore:rules,firestore:indexes`. A paramedic can create an emergency only for an active hospital with an approved associated Health Partner account. The emergency is the source record; its hospital association limits Health Partner access. A stable request ID prevents retries of the same form submission from creating duplicate cases, while case and notification writes are committed together. Notification documents live in `notifications/{notificationId}` and are private to their `user_id`; recipients can only change their own `read` flag.
+
+Emergency distance/arrival fields are optional: `route_distance_km` and `estimated_arrival_minutes` are stored only when the configured road-routing provider returns a valid road distance. Arrival time is an estimate based on the product's 80 km/h assumed speed, not live tracking. Add routing service configuration in `public/map-providers.json` for production; the default public OSRM endpoint is for development and may be rate-limited or unavailable.
+
+### Existing ambulance fields
+
+Ambulance screens, routes, types, services, and runtime logic have been removed. Existing `hospitals/{hospitalId}.ambulances` and `emergencyCases/{caseId}.assigned_ambulance_id` fields are intentionally left untouched in Firestore to preserve historic records. They are ignored by the current application and can be removed later with an explicitly approved, backed-up migration. No destructive data migration is performed by this release.
+
+### Existing emergency case ownership
+
+New cases include `dispatcher_uid`, and Firestore limits paramedics to cases they created. Before existing cases are made visible to paramedics, backfill `dispatcher_uid` only from a trusted prior UID field or an administrator-verified mapping. Older cases that contain only a dispatcher display name remain available to Super Admins and their associated Health Partner, but are not guessed onto a paramedic account.
+
+### Trusted event handling limitation
+
+This project uses Firebase client SDK writes and Firestore Security Rules; it does not deploy Cloud Functions or require the Blaze plan. Rules validate the authenticated actor and trusted hospital/case relationships for emergency, notification, and activity writes. If requirements later demand a server-only event processor or guaranteed external notification delivery, that requires a separately provisioned trusted backend. Firestore notifications are in-app records, not email, SMS, or push delivery.
 
 ## One-time Super Admin setup
 

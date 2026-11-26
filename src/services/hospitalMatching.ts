@@ -38,7 +38,9 @@ export function matchHospitals(
     for (const service of missingServices) reasons.push(`Required service unavailable: ${service}`);
 
     const bedsAvailable = hospital.available_beds > 0;
+    const receivingTeamAvailable = Boolean(hospital.admin_id);
     if (!bedsAvailable) reasons.push('No available beds are recorded.');
+    if (!receivingTeamAvailable) reasons.push('This hospital is not connected to an approved receiving team.');
 
     const distanceScore = maxDistance === minDistance
       ? 100
@@ -63,6 +65,7 @@ export function matchHospitals(
         score: bedsAvailable ? 100 : 0,
         detail: `${hospital.available_beds} available of ${hospital.max_bed_capacity} recorded beds.`,
       },
+      { label: 'Receiving team', score: receivingTeamAvailable ? 100 : 0, detail: receivingTeamAvailable ? 'An associated Health Partner account is recorded.' : 'No associated Health Partner account is recorded.' },
       {
         label: 'Distance',
         score: distanceScore,
@@ -78,7 +81,7 @@ export function matchHospitals(
       estimated_travel_time: 'Road estimate unavailable',
       required_services_available: missingServices.length === 0,
       available_beds: hospital.available_beds,
-      is_suitable: levelFits && missingServices.length === 0 && bedsAvailable,
+      is_suitable: levelFits && missingServices.length === 0 && bedsAvailable && receivingTeamAvailable,
       reasons,
       match_percentage: matchPercentage,
       score_factors: scoreFactors,

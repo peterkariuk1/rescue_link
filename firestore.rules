@@ -18,6 +18,7 @@ service cloud.firestore {
           || get(hospitalPath(hospitalId)).data.partner_status != 'suspended');
     }
     function paramedic() { return approved() && profile().role == 'paramedic'; }
+    function ownsCase(caseId) { return paramedic() && resource.data.dispatcher_uid == request.auth.uid; }
     function roleIsValid(role) { return role in ['superadmin', 'healthpartner', 'paramedic']; }
     function callerProfileMatchesLog() {
       return signedIn() && request.resource.data.actor_uid == request.auth.uid
@@ -52,6 +53,37 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['actor_uid', 'user', 'role', 'action', 'affected_id', 'description', 'status', 'timestamp'])
         && request.resource.data.action is string
         && request.resource.data.affected_id is string;
+    }
+    function validHospitalLog() {
+      return partnerOwnsHospital(request.resource.data.affected_id)
+        && request.resource.data.actor_uid == request.auth.uid
+        && request.resource.data.user == profile().full_name
+        && request.resource.data.role == 'healthpartner'
+        && request.resource.data.action is string
+        && request.resource.data.description is string
+        && request.resource.data.timestamp == request.time
+        && request.resource.data.status in ['success', 'warning', 'info'];
+    }
+    function validParamedicLog() {
+      let casePath = /databases/$(database)/documents/emergencyCases/$(request.resource.data.affected_id);
+      return paramedic() && exists(casePath) && get(casePath).data.dispatcher_uid == request.auth.uid
+        && request.resource.data.actor_uid == request.auth.uid
+        && request.resource.data.user == profile().full_name
+        && request.resource.data.role == 'paramedic'
+        && request.resource.data.action is string
+        && request.resource.data.description is string
+        && request.resource.data.timestamp == request.time
+        && request.resource.data.status in ['success', 'warning', 'info'];
+    }
+    function validEmergencyCreatedLog() {
+      let casePath = /databases/$(database)/documents/emergencyCases/$(request.resource.data.affected_id);
+      return paramedic() && existsAfter(casePath)
+        && getAfter(casePath).data.dispatcher_uid == request.auth.uid
+        && request.resource.data.actor_uid == request.auth.uid
+        && request.resource.data.user == profile().full_name
+        && request.resource.data.role == 'paramedic'
+        && request.resource.data.action == 'Emergency Registered'
+        && request.resource.data.timestamp == request.time;
     }
     function validPartnerOwnerAfter(hospitalId, ownerUid) {
       return ownerUid == '' || (
@@ -122,8 +154,8 @@ service cloud.firestore {
     }
 
     match /activityLogs/{logId} {
-      allow read: if superadmin();
-      allow create: if validAdminLog() || applicationLogForNewUser() || approvedUserLoginLog();
+      allow read: if superadmin() || (partnerUser() && resource.data.affected_id == profile().hospital_id && partnerOwnsHospital(resource.data.affected_id));
+      allow create: if validAdminLog() || validHospitalLog() || validParamedicLog() || validEmergencyCreatedLog() || applicationLogForNewUser() || approvedUserLoginLog();
       allow update, delete: if false;
     }
 
@@ -151,20 +183,82 @@ service cloud.firestore {
       allow read: if superadmin() || paramedic()
         || partnerOwnsHospital(hospitalId);
       allow create: if superadmin()
-        && request.resource.data.keys().hasOnly(['name', 'level', 'latitude', 'longitude', 'location', 'max_bed_capacity', 'available_beds', 'partner_status', 'registration_date', 'admin_id', 'services', 'ambulances', 'created_at'])
+        && request.resource.data.keys().hasOnly(['name', 'level', 'latitude', 'longitude', 'location', 'max_bed_capacity', 'available_beds', 'partner_status', 'registration_date', 'admin_id', 'services', 'created_at'])
         && request.resource.data.admin_id is string
         && validPartnerOwnerAfter(hospitalId, request.resource.data.admin_id);
       allow update: if superadmin() && validPartnerOwnerAfter(hospitalId, request.resource.data.admin_id)
         || (partnerUser() && profile().hospital_id == hospitalId
           && request.resource.data.admin_id == resource.data.admin_id
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['available_beds', 'services', 'ambulances']));
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['available_beds', 'services', 'updated_at']));
       allow delete: if false;
     }
 
     match /emergencyCases/{caseId} {
-      allow read: if superadmin() || paramedic()
+      allow read: if superadmin() || ownsCase(caseId)
         || partnerOwnsHospital(resource.data.assigned_hospital_id);
-      allow create, update: if paramedic();
+      allow create: if paramedic() && request.resource.data.dispatcher_uid == request.auth.uid
+        && request.resource.data.assigned_hospital_id is string
+        && partnerStatusActive(request.resource.data.assigned_hospital_id)
+        && hasApprovedHospitalTeam(request.resource.data.assigned_hospital_id);
+      allow update: if ownsCase(caseId)
+        && request.resource.data.dispatcher_uid == resource.data.dispatcher_uid
+        && validCaseTransition(resource.data.status, request.resource.data.status)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['assigned_hospital_id']) || (partnerStatusActive(request.resource.data.assigned_hospital_id) && hasApprovedHospitalTeam(request.resource.data.assigned_hospital_id)))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'timeline', 'vitals', 'updated_time', 'assigned_hospital_id', 'route_distance_km', 'estimated_arrival_minutes']);
+      allow delete: if false;
+    }
+
+    function partnerStatusActive(hospitalId) {
+      return exists(hospitalPath(hospitalId))
+        && get(hospitalPath(hospitalId)).data.partner_status == 'active'
+        && get(hospitalPath(hospitalId)).data.deleted != true;
+    }
+    function hasApprovedHospitalTeam(hospitalId) {
+      return exists(hospitalPath(hospitalId))
+        && get(hospitalPath(hospitalId)).data.admin_id is string
+        && get(hospitalPath(hospitalId)).data.admin_id.size() > 0
+        && exists(userPath(get(hospitalPath(hospitalId)).data.admin_id))
+        && get(userPath(get(hospitalPath(hospitalId)).data.admin_id)).data.role == 'healthpartner'
+        && get(userPath(get(hospitalPath(hospitalId)).data.admin_id)).data.status == 'approved'
+        && get(userPath(get(hospitalPath(hospitalId)).data.admin_id)).data.hospital_id == hospitalId;
+    }
+    function validCaseTransition(from, to) {
+      return from == to
+        || (from == 'new' && to in ['assessment_in_progress', 'cancelled'])
+        || (from == 'assessment_in_progress' && to in ['matching', 'cancelled'])
+        || (from == 'matching' && to in ['awaiting_confirmation', 'cancelled'])
+        || (from == 'awaiting_confirmation' && to in ['hospital_confirmed', 'matching', 'cancelled'])
+        || (from == 'hospital_confirmed' && to in ['dispatched', 'cancelled'])
+        || (from == 'dispatched' && to in ['in_transit', 'cancelled'])
+        || (from == 'in_transit' && to in ['arrived', 'cancelled'])
+        || (from == 'arrived' && to in ['completed', 'cancelled']);
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if signedIn() && resource.data.user_id == request.auth.uid && approved();
+      allow create: if paramedic()
+        && request.resource.data.keys().hasOnly(['user_id', 'role', 'case_id', 'event_id', 'title', 'message', 'read', 'timestamp'])
+        && request.resource.data.read == false
+        && request.resource.data.timestamp == request.time
+        && existsAfter(/databases/$(database)/documents/emergencyCases/$(request.resource.data.case_id))
+        && getAfter(/databases/$(database)/documents/emergencyCases/$(request.resource.data.case_id)).data.dispatcher_uid == request.auth.uid
+        && (request.resource.data.event_id == request.resource.data.case_id + ':registered'
+          ? request.resource.data.role == 'paramedic' && request.resource.data.user_id == request.auth.uid
+            || request.resource.data.role == 'healthpartner'
+              && request.resource.data.user_id == getAfter(hospitalPath(getAfter(/databases/$(database)/documents/emergencyCases/$(request.resource.data.case_id)).data.assigned_hospital_id)).data.admin_id
+              && get(userPath(request.resource.data.user_id)).data.role == 'healthpartner'
+              && get(userPath(request.resource.data.user_id)).data.status == 'approved'
+              && get(userPath(request.resource.data.user_id)).data.hospital_id == getAfter(/databases/$(database)/documents/emergencyCases/$(request.resource.data.case_id)).data.assigned_hospital_id
+          : request.resource.data.role == 'healthpartner'
+            && (request.resource.data.event_id == request.resource.data.case_id + ':status:' + getAfter(/databases/$(database)/documents/emergencyCases/$(request.resource.data.case_id)).data.status
+              || request.resource.data.event_id == request.resource.data.case_id + ':hospital:' + getAfter(/databases/$(database)/documents/emergencyCases/$(request.resource.data.case_id)).data.assigned_hospital_id)
+            && request.resource.data.user_id == getAfter(hospitalPath(getAfter(/databases/$(database)/documents/emergencyCases/$(request.resource.data.case_id)).data.assigned_hospital_id)).data.admin_id
+            && get(userPath(request.resource.data.user_id)).data.role == 'healthpartner'
+            && get(userPath(request.resource.data.user_id)).data.status == 'approved'
+            && get(userPath(request.resource.data.user_id)).data.hospital_id == getAfter(/databases/$(database)/documents/emergencyCases/$(request.resource.data.case_id)).data.assigned_hospital_id);
+      allow update: if signedIn() && approved() && resource.data.user_id == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+        && request.resource.data.read is bool;
       allow delete: if false;
     }
 

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Building2, Check, ChevronLeft, ChevronRight, HeartPulse, MapPin, Stethoscope } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -19,7 +19,7 @@ import { DispatchDataState } from '@/components/dispatch/DispatchDataState';
 import { triageCategories } from '@/data/dispatchConstants';
 import type { EmergencyCase, HospitalMatch, PatientVitals } from '@/types';
 import { CLINICAL_WARNING_SOURCE, validateVitals } from '@/services/vitals';
-import { formatDistance, formatDuration, getDrivingRoute, type RoadRoute } from '@/services/roadRouting';
+import { estimateArrivalMinutes, formatDistance, getDrivingRoute, type RoadRoute } from '@/services/roadRouting';
 import { extractVitals } from '@/services/vitals';
 import { VoiceVitalsRecorder } from '@/components/dispatch/VoiceVitalsRecorder';
 
@@ -44,6 +44,7 @@ export function NewEmergencyCasePage() {
   const { user } = useAuth();
   const { toast } = useToast();
   const [step, setStep] = useState(1);
+  const dispatchRequestId = useRef(crypto.randomUUID());
   const [isSaving, setIsSaving] = useState(false);
   const [callInfo, setCallInfo] = useState({
     caller_name: '',
@@ -187,7 +188,7 @@ export function NewEmergencyCasePage() {
         status: 'new',
         timeline: [{ id: `t-${Date.now()}`, event: 'Case Created', timestamp: now, description: 'Emergency case registered by paramedic.' }],
       };
-      await startDispatch({ ...caseData, route_distance_km: roadRoute ? roadRoute.distanceMeters / 1000 : undefined, estimated_arrival_minutes: roadRoute ? Math.ceil((roadRoute.distanceMeters / 1000 / 80) * 60) : undefined }, selectedHospital.id, { uid: user.id, name: user.full_name });
+      await startDispatch({ ...caseData, route_distance_km: roadRoute ? roadRoute.distanceMeters / 1000 : undefined, estimated_arrival_minutes: roadRoute ? estimateArrivalMinutes(roadRoute.distanceMeters) ?? undefined : undefined }, selectedHospital.id, { uid: user.id, name: user.full_name }, dispatchRequestId.current);
       toast('success', 'Trip started successfully.');
       navigate('/dispatch/active');
     } catch (cause) {
@@ -375,7 +376,7 @@ export function NewEmergencyCasePage() {
               </Suspense>
               {routeLoading && <p className="text-sm text-navy-600" role="status">Calculating driving route…</p>}
               {routeError && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="status">The road distance and estimated arrival time are unavailable right now. You can still review the pickup and hospital.</p>}
-              {roadRoute && <div className="grid grid-cols-2 gap-3 sm:max-w-md"><div className="rounded-lg bg-blue-50 p-3"><p className="text-xs text-blue-800">Road distance</p><p className="mt-1 text-lg font-semibold text-blue-950">{formatDistance(roadRoute.distanceMeters)}</p></div><div className="rounded-lg bg-blue-50 p-3"><p className="text-xs text-blue-800">Estimated arrival</p><p className="mt-1 text-lg font-semibold text-blue-950">{formatDuration(Math.ceil((roadRoute.distanceMeters / 1000 / 80) * 60) * 60)}</p></div></div>}
+              {roadRoute && <div className="grid grid-cols-2 gap-3 sm:max-w-md"><div className="rounded-lg bg-blue-50 p-3"><p className="text-xs text-blue-800">Road distance</p><p className="mt-1 text-lg font-semibold text-blue-950">{formatDistance(roadRoute.distanceMeters)}</p></div><div className="rounded-lg bg-blue-50 p-3"><p className="text-xs text-blue-800">Estimated arrival</p><p className="mt-1 text-lg font-semibold text-blue-950">{estimateArrivalMinutes(roadRoute.distanceMeters)} min</p></div></div>}
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-lg bg-navy-50/60 p-3">
                   <p className="text-xs text-navy-500">Incident summary</p>

@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import { BedDouble, TrendingUp, Clock, Save } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody, CardHeader, CardTitle } from '@/components/ui/Card';
@@ -7,22 +7,23 @@ import { Input } from '@/components/ui/Input';
 import { ConfirmDialog } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
 import { useAuth } from '@/context/AuthContext';
-import { mockService } from '@/services/mockService';
+import { usePartnerData } from '@/hooks/usePartnerData';
+import { DispatchDataState } from '@/components/dispatch/DispatchDataState';
+import { subscribeHospitalActivity, updateHospitalBeds } from '@/services/hospitalFirestore';
+import type { ActivityLog } from '@/types';
 
 export function BedAvailabilityPage() {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [refresh, setRefresh] = useState(0);
   const [newAvailable, setNewAvailable] = useState('');
   const [confirmSave, setConfirmSave] = useState(false);
   const [error, setError] = useState('');
+  const live = usePartnerData(user?.hospital_id);
+  const hospital = live.hospital;
+  const [history, setHistory] = useState<ActivityLog[]>([]);
+  useEffect(() => user?.hospital_id ? subscribeHospitalActivity(user.hospital_id, setHistory, () => setHistory([])) : undefined, [user?.hospital_id]);
 
-  const hospital = useMemo(
-    () => mockService.getHospitals().find((h) => h.id === user?.hospital_id),
-    [user, refresh]
-  );
-
-  if (!hospital) return <div><PageHeader title="Bed Availability" /><Card><p className="p-4 text-sm text-navy-400">No hospital assigned.</p></Card></div>;
+  if (live.loading || live.error || !hospital) return <div><PageHeader title="Bed Availability" /><DispatchDataState loading={live.loading} error={live.error} retry={live.retry} empty={!live.loading && !live.error ? 'Hospital details are unavailable.' : undefined} /></div>;
 
   const occupied = hospital.max_bed_capacity - hospital.available_beds;
   const utilization = Math.round((occupied / hospital.max_bed_capacity) * 100);
@@ -36,12 +37,11 @@ export function BedAvailabilityPage() {
     setConfirmSave(true);
   };
 
-  const doSave = () => {
-    mockService.updateBedAvailability(hospital.id, parseInt(newAvailable));
-    mockService.addActivityLog({ user: user?.full_name || 'Unknown', role: 'healthpartner', action: 'Bed Availability Updated', description: `Updated available beds at ${hospital.name} to ${newAvailable}.`, status: 'info' });
-    toast('success', 'Bed availability updated successfully.');
-    setNewAvailable('');
-    setRefresh((r) => r + 1);
+  const doSave = async () => {
+    try {
+      await updateHospitalBeds(hospital.id, parseInt(newAvailable));
+      toast('success', 'Bed availability updated.'); setNewAvailable(''); setConfirmSave(false);
+    } catch (cause) { toast('error', cause instanceof Error ? cause.message : 'Bed availability could not be updated.'); }
   };
 
   return (
@@ -94,26 +94,7 @@ export function BedAvailabilityPage() {
         <Card>
           <CardHeader><CardTitle>Availability History</CardTitle></CardHeader>
           <CardBody>
-            <div className="space-y-3">
-              {[...Array(5)].map((_, i) => {
-                const beds = Math.max(0, hospital.available_beds + Math.round((Math.random() - 0.5) * 30) - i * 3);
-                const time = new Date(Date.now() - i * 3600000 * 4);
-                return (
-                  <div key={i} className="flex items-center justify-between p-3 rounded-lg bg-navy-50/30">
-                    <div className="flex items-center gap-2">
-                      <Clock size={14} className="text-navy-400" />
-                      <span className="text-xs text-navy-400">{time.toLocaleString()}</span>
-                    </div>
-                    <span className="text-sm font-medium text-navy-800">{beds} beds available</span>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="mt-4 p-3 rounded-lg bg-accent/5 border border-accent/10">
-              <p className="text-xs text-navy-500">
-                Future updates will support department-specific bed tracking (ICU, Maternity, etc.).
-              </p>
-            </div>
+            <div className="space-y-3">{history.filter((item) => item.action === 'Bed Availability Updated').map((item) => <div key={item.id} className="flex items-center justify-between p-3 rounded-lg bg-navy-50/30"><div className="flex items-center gap-2"><Clock size={14} className="text-navy-400"/><span className="text-xs text-navy-400">{new Date(item.timestamp).toLocaleString()}</span></div><span className="text-sm font-medium text-navy-800">{item.description}</span></div>)}{history.every((item) => item.action !== 'Bed Availability Updated') && <p className="py-4 text-center text-sm text-navy-400">No bed availability updates recorded yet.</p>}</div>
           </CardBody>
         </Card>
       </div>

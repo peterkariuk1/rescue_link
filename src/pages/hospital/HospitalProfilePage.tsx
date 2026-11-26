@@ -1,29 +1,27 @@
-import { useMemo } from 'react';
-import { Building2, MapPin, ShieldCheck } from 'lucide-react';
+import { useAuth } from '@/context/AuthContext';
+import { ShieldCheck } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody, CardHeader, CardTitle } from '@/components/ui/Card';
 import { MapPlaceholder } from '@/components/ui/MapPlaceholder';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
-import { useAuth } from '@/context/AuthContext';
-import { mockService } from '@/services/mockService';
+import { usePartnerData } from '@/hooks/usePartnerData';
+import { DispatchDataState } from '@/components/dispatch/DispatchDataState';
 
 export function HospitalProfilePage() {
   const { user } = useAuth();
-  const hospital = useMemo(
-    () => mockService.getHospitals().find((h) => h.id === user?.hospital_id),
-    [user]
-  );
+  const live = usePartnerData(user?.hospital_id);
+  const hospital = live.hospital;
 
-  if (!hospital) {
+  if (live.loading || live.error || !hospital) {
     return (
       <div>
         <PageHeader title="Hospital Profile" />
-        <Card><CardBody><p className="text-sm text-navy-400 text-center py-8">No hospital assigned.</p></CardBody></Card>
+        <DispatchDataState loading={live.loading} error={live.error} retry={live.retry} empty={!live.loading && !live.error ? 'Hospital details are unavailable.' : undefined} />
       </div>
     );
   }
 
-  const admin = mockService.getUserByHospitalId(hospital.id);
+  const admin = user;
 
   return (
     <div>

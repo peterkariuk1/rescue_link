@@ -68,7 +68,6 @@ export function EmergencyCasesPage() {
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Location</th>
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Status</th>
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Hospital</th>
-                <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Ambulance</th>
                 <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Created</th>
                 <th className="text-right text-xs font-semibold text-navy-400 uppercase px-4 py-3">Actions</th>
               </tr>
@@ -77,7 +76,6 @@ export function EmergencyCasesPage() {
               {cases.map((c) => {
                 const triage = triageCategories.find((t) => t.id === c.triage_category);
                 const hospital = hospitals.data.find((item) => item.id === c.assigned_hospital_id);
-                const ambulance = hospital?.ambulances.find((a) => a.id === c.assigned_ambulance_id);
                 return (
                   <tr key={c.id} className="border-b border-navy-50/50 hover:bg-navy-50/30 cursor-pointer" onClick={() => navigate(`/dispatch/cases/${c.id}`)}>
                     <td className="px-4 py-3 text-sm font-medium text-navy-800">{c.case_reference}</td>
@@ -85,13 +83,12 @@ export function EmergencyCasesPage() {
                     <td className="px-4 py-3 text-sm text-navy-500 max-w-[150px] truncate">{c.location_address || `${c.patient_latitude.toFixed(2)}, ${c.patient_longitude.toFixed(2)}`}</td>
                     <td className="px-4 py-3"><StatusBadge status={c.status} /></td>
                     <td className="px-4 py-3 text-sm text-navy-500">{hospital?.name || '—'}</td>
-                    <td className="px-4 py-3 text-sm text-navy-500">{ambulance?.identifier || '—'}</td>
                     <td className="px-4 py-3 text-sm text-navy-400">{new Date(c.created_time).toLocaleString()}</td>
                     <td className="px-4 py-3"><div className="flex justify-end"><button className="p-1.5 rounded text-navy-500 hover:bg-navy-50"><Eye size={16} /></button></div></td>
                   </tr>
                 );
               })}
-              {cases.length === 0 && <tr><td colSpan={8} className="text-center py-12 text-sm text-navy-400">No emergency cases found.</td></tr>}
+              {cases.length === 0 && <tr><td colSpan={7} className="text-center py-12 text-sm text-navy-400">No emergency cases found.</td></tr>}
             </tbody>
           </table>
         </div>

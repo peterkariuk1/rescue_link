@@ -1,4 +1,5 @@
 import { getMapProviderConfig } from '@/services/mapProviders';
+export { estimateArrivalMinutes } from '@/services/arrivalEstimate';
 
 export interface RoadRoute {
   coordinates: [number, number][]; // Leaflet latitude, longitude order

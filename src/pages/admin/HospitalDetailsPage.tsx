@@ -1,6 +1,6 @@
 import { useState, useEffect, type ReactNode } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Building2, BedDouble, Stethoscope, Ambulance, Activity, Pencil, Users, UserPlus, UserMinus } from 'lucide-react';
+import { Building2, BedDouble, Stethoscope, Activity, Pencil, Users, UserPlus, UserMinus } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
@@ -11,7 +11,7 @@ import { useToast } from '@/components/ui/Toast';
 import { LocationMap, type PatientLocation } from '@/components/dispatch/LocationMap';
 import { ConfirmDialog } from '@/components/ui/Modal';
 
-type Tab = 'overview' | 'services' | 'beds' | 'ambulances' | 'activity';
+type Tab = 'overview' | 'services' | 'beds' | 'activity';
 
 export function HospitalDetailsPage() {
   const { id } = useParams<{ id: string }>();
@@ -38,7 +38,6 @@ export function HospitalDetailsPage() {
     { id: 'overview', label: 'Overview', icon: <Building2 size={16} /> },
     { id: 'services', label: 'Services', icon: <Stethoscope size={16} /> },
     { id: 'beds', label: 'Bed Availability', icon: <BedDouble size={16} /> },
-    { id: 'ambulances', label: 'Ambulances', icon: <Ambulance size={16} /> },
     { id: 'activity', label: 'Activity', icon: <Activity size={16} /> },
   ];
 
@@ -137,35 +136,6 @@ export function HospitalDetailsPage() {
           <Card><CardBody><p className="text-sm text-navy-400">Available Beds</p><p className="text-3xl font-bold text-green-600 mt-1">{hospital.available_beds}</p></CardBody></Card>
           <Card><CardBody><p className="text-sm text-navy-400">Utilization</p><p className="text-3xl font-bold text-navy-950 mt-1">{utilization}%</p><div className="h-2 bg-navy-50 rounded-full mt-2"><div className="h-full bg-accent rounded-full" style={{ width: `${utilization}%` }} /></div></CardBody></Card>
         </div>
-      )}
-
-      {tab === 'ambulances' && (
-        <Card>
-          <CardHeader><CardTitle>Ambulances ({hospital.ambulances?.length || 0})</CardTitle></CardHeader>
-          <CardBody className="p-0">
-            <table className="w-full">
-              <thead><tr className="border-b border-navy-50">
-                <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Plate Number</th>
-                <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Identifier</th>
-                <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Type</th>
-                <th className="text-left text-xs font-semibold text-navy-400 uppercase px-4 py-3">Status</th>
-              </tr></thead>
-              <tbody>
-                {(hospital.ambulances || []).map((a) => (
-                  <tr key={a.id} className="border-b border-navy-50/50">
-                    <td className="px-4 py-3 text-sm font-medium text-navy-800">{a.plate_number}</td>
-                    <td className="px-4 py-3 text-sm text-navy-600">{a.identifier}</td>
-                    <td className="px-4 py-3 text-sm text-navy-500">{a.type}</td>
-                    <td className="px-4 py-3"><StatusBadge status={a.status} /></td>
-                  </tr>
-                ))}
-                {(hospital.ambulances || []).length === 0 && (
-                  <tr><td colSpan={4} className="text-center py-8 text-sm text-navy-400">No ambulances registered.</td></tr>
-                )}
-              </tbody>
-            </table>
-          </CardBody>
-        </Card>
       )}
 
       {tab === 'activity' && (

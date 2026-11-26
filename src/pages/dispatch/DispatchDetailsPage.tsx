@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Building2, Ambulance, Clock, Activity, Stethoscope } from 'lucide-react';
+import { ArrowLeft, Building2, Clock, Activity, Stethoscope } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody } from '@/components/ui/Card';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
@@ -13,7 +13,7 @@ import { updateDispatchStatus } from '@/services/dispatchFirestore';
 import { getDispatchStatusOptions, triageCategories, caseStatusLabels } from '@/data/dispatchConstants';
 import type { CaseStatus } from '@/types';
 
-type Tab = 'overview' | 'patient' | 'vitals' | 'location' | 'hospital' | 'ambulance' | 'timeline' | 'activity';
+type Tab = 'overview' | 'patient' | 'vitals' | 'location' | 'hospital' | 'timeline' | 'activity';
 
 export function DispatchDetailsPage() {
   const { caseId } = useParams<{ caseId: string }>();
@@ -36,7 +36,6 @@ export function DispatchDetailsPage() {
 
   const triage = triageCategories.find((t) => t.id === emergencyCase.triage_category);
   const hospital = hospitals.data.find((item) => item.id === emergencyCase.assigned_hospital_id) || null;
-  const ambulance = hospital?.ambulances.find((a) => a.id === emergencyCase.assigned_ambulance_id);
 
   const tabs: { id: Tab; label: string }[] = [
     { id: 'overview', label: 'Overview' },
@@ -44,7 +43,6 @@ export function DispatchDetailsPage() {
     { id: 'vitals', label: 'Vitals' },
     { id: 'location', label: 'Location' },
     { id: 'hospital', label: 'Hospital' },
-    { id: 'ambulance', label: 'Ambulance' },
     { id: 'timeline', label: 'Timeline' },
     { id: 'activity', label: 'Activity Log' },
   ];
@@ -96,7 +94,6 @@ export function DispatchDetailsPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <Card><CardBody><div className="flex items-center gap-2 text-navy-400 mb-1"><Stethoscope size={14} /><span className="text-xs">Triage</span></div><p className="text-sm font-semibold text-navy-950">{triage?.label}</p></CardBody></Card>
           <Card><CardBody><div className="flex items-center gap-2 text-navy-400 mb-1"><Building2 size={14} /><span className="text-xs">Hospital</span></div><p className="text-sm font-semibold text-navy-950">{hospital?.name || 'Not assigned'}</p></CardBody></Card>
-          <Card><CardBody><div className="flex items-center gap-2 text-navy-400 mb-1"><Ambulance size={14} /><span className="text-xs">Ambulance</span></div><p className="text-sm font-semibold text-navy-950">{ambulance?.identifier || 'Not assigned'}</p></CardBody></Card>
           <Card><CardBody><div className="flex items-center gap-2 text-navy-400 mb-1"><Clock size={14} /><span className="text-xs">Dispatcher</span></div><p className="text-sm font-semibold text-navy-950">{emergencyCase.dispatcher_name}</p></CardBody></Card>
         </div>
       )}
@@ -149,15 +146,6 @@ export function DispatchDetailsPage() {
           <div className="flex justify-between"><span className="text-navy-400">Location</span><span className="text-navy-700">{hospital.location}</span></div>
           <div className="flex justify-between"><span className="text-navy-400">Available Beds</span><span className="text-green-600 font-medium">{hospital.available_beds}</span></div>
           <div><p className="text-navy-400 mb-1">Services</p><div className="flex flex-wrap gap-1.5">{hospital.services.map((s) => <Badge key={s.id} variant={s.status === 'available' ? 'success' : 'danger'}>{s.name}</Badge>)}</div></div>
-        </CardBody></Card>
-      )}
-
-      {tab === 'ambulance' && ambulance && (
-        <Card><CardBody className="space-y-2 text-sm">
-          <div className="flex justify-between"><span className="text-navy-400">Identifier</span><span className="font-medium text-navy-800">{ambulance.identifier}</span></div>
-          <div className="flex justify-between"><span className="text-navy-400">Plate Number</span><span className="text-navy-700">{ambulance.plate_number}</span></div>
-          <div className="flex justify-between"><span className="text-navy-400">Type</span><span className="text-navy-700">{ambulance.type}</span></div>
-          <div className="flex justify-between"><span className="text-navy-400">Status</span><StatusBadge status={ambulance.status} /></div>
         </CardBody></Card>
       )}
 

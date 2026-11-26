@@ -20,6 +20,7 @@ import { HospitalDashboard } from '@/pages/hospital/HospitalDashboard';
 import { HospitalProfilePage } from '@/pages/hospital/HospitalProfilePage';
 import { ServicesPage } from '@/pages/hospital/ServicesPage';
 import { BedAvailabilityPage } from '@/pages/hospital/BedAvailabilityPage';
+import { HospitalEmergenciesPage, HospitalEmergencyDetailsPage } from '@/pages/hospital/HospitalEmergenciesPage';
 
 const DispatchDashboard = lazy(() => import('@/pages/dispatch/DispatchDashboard').then((module) => ({ default: module.DispatchDashboard })));
 const EmergencyCasesPage = lazy(() => import('@/pages/dispatch/EmergencyCasesPage').then((module) => ({ default: module.EmergencyCasesPage })));
@@ -106,6 +107,8 @@ function AppRoutes() {
         <Route path="profile" element={<HospitalProfilePage />} />
         <Route path="services" element={<ServicesPage />} />
         <Route path="beds" element={<BedAvailabilityPage />} />
+        <Route path="emergencies" element={<HospitalEmergenciesPage />} />
+        <Route path="emergencies/:caseId" element={<HospitalEmergencyDetailsPage />} />
       </Route>
 
       {/* Paramedic Dispatch routes */}
