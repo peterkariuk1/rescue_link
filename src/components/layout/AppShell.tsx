@@ -1,15 +1,16 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import {
   LayoutDashboard, Building2, UserCheck, Users, Activity,
-  Ambulance, Siren, Bell, Settings, LogOut,
+  Truck, Siren, Bell, Settings, LogOut,
   Menu, X, ChevronLeft, Stethoscope, BedDouble,
   History, Plus, ShieldCheck,
 } from 'lucide-react';
 import { useAuth, getDashboardPath } from '@/context/AuthContext';
 import { Logo } from '@/components/ui/Logo';
-import { mockService } from '@/services/mockService';
 import type { UserRole } from '@/types';
+import type { ActivityLog } from '@/types';
+import { subscribeActivity } from '@/services/adminFirebase';
 
 interface NavItem {
   label: string;
@@ -30,11 +31,10 @@ const navByRole: Record<UserRole, NavItem[]> = {
     { label: 'Hospital Profile', icon: <Building2 size={18} />, path: '/hospital/profile' },
     { label: 'Services', icon: <Stethoscope size={18} />, path: '/hospital/services' },
     { label: 'Bed Availability', icon: <BedDouble size={18} />, path: '/hospital/beds' },
-    { label: 'Ambulances', icon: <Ambulance size={18} />, path: '/hospital/ambulances' },
   ],
   paramedic: [
     { label: 'New Emergency', icon: <Plus size={18} />, path: '/dispatch/new-case' },
-    { label: 'Active Dispatches', icon: <Ambulance size={18} />, path: '/dispatch/active' },
+    { label: 'Active Dispatches', icon: <Truck size={18} />, path: '/dispatch/active' },
     { label: 'Emergency Cases', icon: <Siren size={18} />, path: '/dispatch/cases' },
     { label: 'Dispatch History', icon: <History size={18} />, path: '/dispatch/history' },
     { label: 'Dashboard', icon: <LayoutDashboard size={18} />, path: '/dispatch/dashboard' },
@@ -55,11 +55,18 @@ export function AppShell() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [adminActivity, setAdminActivity] = useState<ActivityLog[]>([]);
+  useEffect(() => {
+    if (user?.role !== 'superadmin') return;
+    return subscribeActivity(setAdminActivity, () => setAdminActivity([]));
+  }, [user?.role]);
 
   if (!user) return null;
 
   const navItems = navByRole[user.role] || [];
-  const notifications = mockService.getNotifications(user.role, user.id);
+  const notifications = user.role === 'superadmin'
+    ? adminActivity.slice(0, 8).map((a) => ({ id: a.id, title: a.action, message: a.description, timestamp: a.timestamp, read: true }))
+    : [];
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   const handleLogout = () => {
@@ -123,7 +130,7 @@ export function AppShell() {
         <div className={`p-3 border-t border-navy-800 ${sidebarCollapsed ? 'hidden' : ''}`}>
           <div className="flex items-center gap-2 px-2 py-2 text-xs text-navy-300">
             <ShieldCheck size={14} />
-            <span>Demo Environment</span>
+            <span>Rescue Link Workspace</span>
           </div>
         </div>
       </aside>
@@ -170,15 +177,7 @@ export function AppShell() {
                   <div className="absolute right-0 mt-2 w-80 bg-white rounded-xl shadow-elevated border border-navy-50 z-20 animate-slide-up max-h-96 overflow-y-auto">
                     <div className="p-3 border-b border-navy-50 flex items-center justify-between">
                       <h4 className="text-sm font-semibold text-navy-950">Notifications</h4>
-                      <button
-                        onClick={() => {
-                          mockService.markAllNotificationsRead(user.role, user.id);
-                          setNotifOpen(false);
-                        }}
-                        className="text-xs text-accent hover:underline"
-                      >
-                        Mark all read
-                      </button>
+                      {user.role === 'superadmin' ? <button onClick={() => { navigate('/admin/activity'); setNotifOpen(false); }} className="text-xs text-accent hover:underline">View all activity</button> : <span className="text-xs text-navy-400">Recent updates</span>}
                     </div>
                     {notifications.length === 0 ? (
                       <p className="p-4 text-sm text-navy-400 text-center">No notifications</p>
@@ -186,7 +185,7 @@ export function AppShell() {
                       notifications.slice(0, 8).map((n) => (
                         <div
                           key={n.id}
-                          onClick={() => mockService.markNotificationRead(n.id)}
+                          onClick={() => { if (user.role === 'superadmin') navigate('/admin/activity'); setNotifOpen(false); }}
                           className={`p-3 border-b border-navy-50/50 cursor-pointer hover:bg-navy-50/30 ${!n.read ? 'bg-accent/5' : ''}`}
                         >
                           <div className="flex items-start gap-2">

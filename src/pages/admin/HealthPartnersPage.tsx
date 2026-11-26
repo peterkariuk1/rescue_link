@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { Input, Select } from '@/components/ui/Input';
 import { ConfirmDialog } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
+import { LocationMap, type PatientLocation } from '@/components/dispatch/LocationMap';
 import { createHealthPartner, manageHealthPartner, subscribeHospitals, subscribeUsers } from '@/services/adminFirebase';
 import type { Hospital, HospitalLevel, User } from '@/types';
 
@@ -24,7 +25,8 @@ export function HealthPartnersPage() {
   const [confirmResume, setConfirmResume] = useState<Hospital | null>(null);
   const [partnerRecords, setPartnerRecords] = useState<Hospital[]>([]);
   const [pageError, setPageError] = useState('');
-  useEffect(() => subscribeHospitals(setPartnerRecords, (e) => setPageError(e.message)), []);
+  const [partnersLoading, setPartnersLoading] = useState(true);
+  useEffect(() => subscribeHospitals((items) => { setPartnerRecords(items); setPartnersLoading(false); }, (e) => { setPageError(e.message); setPartnersLoading(false); }), []);
 
   const hospitals = useMemo(() => {
     let list = partnerRecords.filter((h) => !(h as Hospital & { deleted?: boolean }).deleted);
@@ -137,7 +139,7 @@ export function HealthPartnersPage() {
                 </tr>
               ))}
               {hospitals.length === 0 && (
-                <tr><td colSpan={8} className="text-center py-12 text-sm text-navy-400">No health partners found.</td></tr>
+                <tr><td colSpan={8} className="text-center py-12 text-sm text-navy-400">{partnersLoading ? 'Loading Health Partners…' : pageError ? 'Health Partners are unavailable.' : 'No health partners found.'}</td></tr>
               )}
             </tbody>
           </table>
@@ -179,12 +181,13 @@ export function AddHealthPartnerPage() {
   const [form, setForm] = useState({
     name: '',
     level: '4' as string,
-    latitude: '',
-    longitude: '',
-    location: '',
     max_bed_capacity: '',
-    admin_id: '',
+    admin_mode: 'existing' as 'existing' | 'invite',
+    admin_id: '', admin_name: '', admin_email: '', admin_phone: '',
   });
+  const [location, setLocation] = useState<PatientLocation | null>(null);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [createdPartnerName, setCreatedPartnerName] = useState('');
   const [eligibleAdmins, setEligibleAdmins] = useState<User[]>([]);
   const [loadError, setLoadError] = useState('');
   useEffect(() => subscribeUsers((users) => setEligibleAdmins(users.filter((u) => u.role === 'healthpartner' && u.status === 'approved' && !u.hospital_id)), (e) => setLoadError(e.message)), []);
@@ -193,13 +196,12 @@ export function AddHealthPartnerPage() {
   const validate = () => {
     const e: Record<string, string> = {};
     if (!form.name.trim()) e.name = 'Hospital name is required';
-    if (!form.admin_id) e.admin_id = 'Select an approved, unassigned Health Partner administrator.';
+    if (form.admin_mode === 'existing' && !form.admin_id) e.admin_id = 'Select an approved, unassigned Health Partner administrator.';
+    if (form.admin_mode === 'invite' && !form.admin_name.trim()) e.admin_name = 'Administrator name is required.';
+    if (form.admin_mode === 'invite' && !form.admin_email.trim()) e.admin_email = 'Administrator email is required.';
+    if (form.admin_mode === 'invite' && !form.admin_phone.trim()) e.admin_phone = 'Administrator phone is required.';
     if (!form.level) e.level = 'Hospital level is required';
-    const lat = parseFloat(form.latitude);
-    const lon = parseFloat(form.longitude);
-    if (isNaN(lat) || lat < -90 || lat > 90) e.latitude = 'Valid latitude (-90 to 90) required';
-    if (isNaN(lon) || lon < -180 || lon > 180) e.longitude = 'Valid longitude (-180 to 180) required';
-    if (!form.location.trim()) e.location = 'Location is required';
+    if (!location || !Number.isFinite(location.latitude) || !Number.isFinite(location.longitude)) e.location = 'Search for and select a location, or place a pin on the map.';
     const cap = parseInt(form.max_bed_capacity);
     if (isNaN(cap) || cap <= 0) e.max_bed_capacity = 'Must be a positive number';
     setErrors(e);
@@ -208,21 +210,24 @@ export function AddHealthPartnerPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validate()) return;
+    if (!validate() || !location) return;
     try {
-    await createHealthPartner({
+    const result = await createHealthPartner({
       name: form.name,
       level: Number(form.level) as HospitalLevel,
-      latitude: parseFloat(form.latitude),
-      longitude: parseFloat(form.longitude),
-      location: form.location,
+      latitude: location.latitude,
+      longitude: location.longitude,
+      location: location.address || `Pinned location (${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)})`,
       max_bed_capacity: parseInt(form.max_bed_capacity),
-      adminUid: form.admin_id,
+      ...(form.admin_mode === 'existing' ? { adminUid: form.admin_id } : { adminName: form.admin_name, adminEmail: form.admin_email, adminPhone: form.admin_phone }),
     });
     toast('success', `${form.name} has been registered as a health partner.`);
-    navigate('/admin/hospitals');
+    if (result.data.invitationEmail) { setInviteEmail(result.data.invitationEmail); setCreatedPartnerName(form.name); }
+    else navigate('/admin/hospitals');
     } catch (error) { toast('error', error instanceof Error ? error.message : 'Unable to register partner.'); }
   };
+
+  if (inviteEmail) return <div><PageHeader title="Health Partner Created" breadcrumbs={[{ label: 'Super Admin' }, { label: 'Health Partners', href: '/admin/hospitals' }, { label: createdPartnerName }]} /><Card className="max-w-2xl p-6 space-y-4"><h2 className="text-lg font-semibold text-navy-900">Administrator invitation recorded</h2><p className="text-sm text-navy-600">The partner is ready for the invited administrator to register with email and password. No password or reset link is created in the browser.</p><p className="rounded-lg bg-navy-50 p-3 text-sm font-medium text-navy-800">{inviteEmail}</p><p className="text-xs text-amber-700">Ask this person to choose Health Partner during registration and select {createdPartnerName}. Their account will remain pending until you approve it.</p><Button onClick={() => navigate('/admin/hospitals')}>Back to Health Partners</Button></Card></div>;
 
   return (
     <div>
@@ -241,16 +246,25 @@ export function AddHealthPartnerPage() {
             </Select>
             <Input label="Maximum Bed Capacity" type="number" value={form.max_bed_capacity} onChange={(e) => setForm({ ...form, max_bed_capacity: e.target.value })} error={errors.max_bed_capacity} placeholder="e.g. 200" />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Input label="Latitude" type="number" step="any" value={form.latitude} onChange={(e) => setForm({ ...form, latitude: e.target.value })} error={errors.latitude} placeholder="-1.3009" hint="Range: -90 to 90" />
-            <Input label="Longitude" type="number" step="any" value={form.longitude} onChange={(e) => setForm({ ...form, longitude: e.target.value })} error={errors.longitude} placeholder="36.8077" hint="Range: -180 to 180" />
+          <div>
+            <label className="label">Health Partner location <span className="text-red-500">*</span></label>
+            <LocationMap
+              value={location}
+              onChange={setLocation}
+              heightClass="h-[300px]"
+              selectionLabel="Health Partner location"
+              selectionHint="Search for the hospital, select a result, then tap the map or drag the pin to adjust its exact location."
+              showMapErrors
+              showGeocoderAttribution
+            />
+            {errors.location && <p className="mt-1 text-xs text-red-600" role="alert">{errors.location}</p>}
+            {location && <p className="mt-2 text-xs text-navy-500">Selected location: <span className="font-medium text-navy-700">{location.address || 'Map pin selected'}</span> · {location.latitude.toFixed(5)}, {location.longitude.toFixed(5)}</p>}
           </div>
-          <Input label="Location (City, Country)" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} error={errors.location} placeholder="e.g. Nairobi, Kenya" />
           <div className="pt-4 border-t border-navy-50">
             <p className="text-sm font-semibold text-navy-800 mb-3">Health Partner Administrator <span className="text-red-500">*</span></p>
-            <label className="label">Approved, unassigned Health Partner account</label>
-            <select className="input" value={form.admin_id} onChange={(e) => setForm({ ...form, admin_id: e.target.value })} required><option value="">Select an administrator</option>{eligibleAdmins.map((u) => <option key={u.id} value={u.id}>{u.full_name} · {u.email}</option>)}</select>
-            {errors.admin_id && <p className="text-xs text-red-600">{errors.admin_id}</p>}{loadError && <p className="text-xs text-red-600">Unable to load users: {loadError}</p>}
+            <div className="flex gap-4 mb-3"><label className="flex items-center gap-2 text-sm"><input type="radio" checked={form.admin_mode === 'existing'} onChange={() => setForm({ ...form, admin_mode: 'existing' })} /> Select approved account</label><label className="flex items-center gap-2 text-sm"><input type="radio" checked={form.admin_mode === 'invite'} onChange={() => setForm({ ...form, admin_mode: 'invite' })} /> Invite new administrator</label></div>
+            {form.admin_mode === 'existing' ? <><label className="label">Approved, unassigned Health Partner account</label><select className="input" value={form.admin_id} onChange={(e) => setForm({ ...form, admin_id: e.target.value })} required><option value="">Select an administrator</option>{eligibleAdmins.map((u) => <option key={u.id} value={u.id}>{u.full_name} · {u.email}</option>)}</select>{errors.admin_id && <p className="text-xs text-red-600">{errors.admin_id}</p>}</> : <div className="space-y-3"><Input label="Administrator name" value={form.admin_name} onChange={(e) => setForm({ ...form, admin_name: e.target.value })} error={errors.admin_name} /><Input label="Administrator email" type="email" value={form.admin_email} onChange={(e) => setForm({ ...form, admin_email: e.target.value })} error={errors.admin_email} /><Input label="Administrator phone" value={form.admin_phone} onChange={(e) => setForm({ ...form, admin_phone: e.target.value })} error={errors.admin_phone} /><p className="text-xs text-navy-500">An invitation will be recorded for this email. The person must create their own password during registration, then wait for Super Admin approval.</p></div>}
+            {loadError && <p className="text-xs text-red-600">Unable to load users: {loadError}</p>}
           </div>
           <div className="flex items-center justify-end gap-3 pt-4">
             <Button variant="secondary" onClick={() => navigate('/admin/hospitals')}>Cancel</Button>

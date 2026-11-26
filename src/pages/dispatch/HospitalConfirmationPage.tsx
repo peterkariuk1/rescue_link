@@ -36,7 +36,7 @@ export function HospitalConfirmationPage() {
     try {
       await updateDispatchCase(emergencyCase.id, { status: 'hospital_confirmed' }, { event: 'Hospital Confirmed', description: `${hospital.name} confirmed for case.` });
       toast('success', `${hospital.name} confirmed.`);
-      navigate(`/dispatch/ambulance/${emergencyCase.id}`);
+      navigate(`/dispatch/active/${emergencyCase.id}`);
     } catch (cause) { toast('error', cause instanceof Error ? cause.message : 'Hospital confirmation could not be saved.'); }
   };
 
@@ -110,16 +110,12 @@ export function HospitalConfirmationPage() {
                   {hospital.services.map((s) => <Badge key={s.id} variant={s.status === 'available' ? 'success' : 'danger'}>{s.name}: {s.status === 'available' ? 'Available' : 'Suspended'}</Badge>)}
                 </div>
               </div>
-              <div>
-                <p className="text-xs text-navy-400 mb-1.5">Ambulances</p>
-                <p className="text-sm text-navy-700">{hospital.ambulances.filter((a) => a.status === 'available').length} available of {hospital.ambulances.length} total</p>
-              </div>
             </CardBody>
           </Card>
 
           <div className="p-4 rounded-lg bg-amber-50 border border-amber-100 flex items-start gap-2">
             <AlertCircle size={16} className="text-amber-500 shrink-0 mt-0.5" />
-            <p className="text-xs text-amber-700">Confirming will change the case status to "Hospital Confirmed" and proceed to ambulance assignment. Please verify all information before confirming.</p>
+            <p className="text-xs text-amber-700">Confirm this hospital to start the trip and notify the receiving team. Please verify the details before continuing.</p>
           </div>
 
           <Button className="w-full" size="lg" onClick={() => setConfirm(true)}><Check size={18} /> Confirm Hospital Selection</Button>
@@ -131,7 +127,7 @@ export function HospitalConfirmationPage() {
         onClose={() => setConfirm(false)}
         onConfirm={handleConfirm}
         title="Confirm Hospital"
-        message={`Confirm ${hospital.name} for case ${emergencyCase.case_reference}? This will proceed to ambulance assignment.`}
+        message={`Confirm ${hospital.name} for case ${emergencyCase.case_reference} and start the trip?`}
         confirmLabel="Confirm & Continue"
         variant="primary"
       />

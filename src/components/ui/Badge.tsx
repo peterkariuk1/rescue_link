@@ -61,7 +61,6 @@ export function StatusBadge({ status }: { status: string }) {
     in_transit: 'info',
     on_mission: 'info',
     hospital_confirmed: 'info',
-    ambulance_assigned: 'info',
     new: 'default',
   };
   const label = status.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());

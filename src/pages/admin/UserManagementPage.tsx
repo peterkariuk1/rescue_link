@@ -5,7 +5,7 @@ import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Modal, ConfirmDialog } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
-import { deleteUserAccount, manageUser, subscribeActivity, subscribeUsers } from '@/services/adminFirebase';
+import { revokeUserAccess, manageUser, subscribeActivity, subscribeUsers } from '@/services/adminFirebase';
 import { useAuth } from '@/context/AuthContext';
 import type { User } from '@/types';
 
@@ -20,7 +20,8 @@ export function UserManagementPage() {
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [logs, setLogs] = useState<import('@/types').ActivityLog[]>([]);
   const [error, setError] = useState('');
-  useEffect(() => subscribeUsers(setAllUsers, (e) => setError(e.message)), []);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => subscribeUsers((items) => { setAllUsers(items); setLoading(false); }, (e) => { setError(e.message); setLoading(false); }), []);
   useEffect(() => subscribeActivity(setLogs, (e) => setError(e.message)), []);
 
   const users = useMemo(() => {
@@ -37,9 +38,9 @@ export function UserManagementPage() {
       return;
     }
     try {
-      if (action === 'delete') await deleteUserAccount(user.id);
+      if (action === 'delete') await revokeUserAccess(user.id);
       else await manageUser(user.id, action === 'suspend' ? 'suspend' : 'restore');
-      toast('success', `${user.full_name} has been ${action === 'suspend' ? 'suspended' : action === 'delete' ? 'deleted' : 'restored'}.`);
+      toast('success', `${user.full_name}'s platform access has been ${action === 'suspend' ? 'suspended' : action === 'delete' ? 'revoked' : 'restored'}.`);
       setSelectedUser(null); setConfirmAction(null);
     } catch (e) { toast('error', e instanceof Error ? e.message : 'Unable to update user.'); }
   };
@@ -120,6 +121,7 @@ export function UserManagementPage() {
                   </td>
                 </tr>
               ))}
+              {users.length === 0 && <tr><td colSpan={7} className="text-center py-12 text-sm text-navy-400">{loading ? 'Loading users…' : error ? 'User records are unavailable.' : 'No users found.'}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -154,9 +156,9 @@ export function UserManagementPage() {
         open={!!confirmAction}
         onClose={() => setConfirmAction(null)}
         onConfirm={() => confirmAction && handleAction(confirmAction.user, confirmAction.action)}
-        title={confirmAction?.action === 'suspend' ? 'Suspend User' : confirmAction?.action === 'delete' ? 'Delete User Account' : 'Restore User'}
-        message={confirmAction?.action === 'delete' ? `Delete ${confirmAction?.user.full_name} (${confirmAction?.user.email})? Their Firebase Authentication access will be removed. The audit profile will be retained.` : `Are you sure you want to ${confirmAction?.action} ${confirmAction?.user.full_name}?`}
-        confirmLabel={confirmAction?.action === 'suspend' ? 'Suspend' : confirmAction?.action === 'delete' ? 'Delete Account' : 'Restore'}
+        title={confirmAction?.action === 'suspend' ? 'Suspend User' : confirmAction?.action === 'delete' ? 'Revoke User Access' : 'Restore User'}
+        message={confirmAction?.action === 'delete' ? `Revoke platform access for ${confirmAction?.user.full_name} (${confirmAction?.user.email})? Their Firebase Authentication sign-in remains, but trusted status and Firestore rules will block app access. The user and audit records are retained.` : `Are you sure you want to ${confirmAction?.action} ${confirmAction?.user.full_name}?`}
+        confirmLabel={confirmAction?.action === 'suspend' ? 'Suspend' : confirmAction?.action === 'delete' ? 'Revoke Access' : 'Restore'}
         variant={confirmAction?.action === 'restore' ? 'primary' : 'danger'}
       />
     </div>

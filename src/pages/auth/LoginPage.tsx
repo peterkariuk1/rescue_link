@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Mail, Lock, Eye, EyeOff, AlertCircle, ShieldCheck, Loader2 } from 'lucide-react';
 import { useAuth, getDashboardPath } from '@/context/AuthContext';
@@ -6,13 +6,16 @@ import { Logo } from '@/components/ui/Logo';
 
 export function LoginPage() {
   const navigate = useNavigate();
-  const { login } = useAuth();
+  const { user, login, authError, authMessage } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [remember, setRemember] = useState(true);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (user) navigate(getDashboardPath(user.role), { replace: true });
+  }, [user, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,6 +80,8 @@ export function LoginPage() {
               <p className="text-sm text-red-700">{error}</p>
             </div>
           )}
+          {authMessage && <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3" role="status"><AlertCircle size={18} className="mt-0.5 shrink-0 text-amber-600" /><p className="text-sm text-amber-900">{authMessage}</p></div>}
+          {authError && <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3" role="status"><AlertCircle size={18} className="mt-0.5 shrink-0 text-amber-600" /><p className="text-sm text-amber-900">{authError}</p></div>}
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             <div>
@@ -118,11 +123,11 @@ export function LoginPage() {
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={remember}
-                  onChange={(e) => setRemember(e.target.checked)}
+                  checked
+                  disabled
                   className="w-4 h-4 rounded border-navy-200 text-accent focus:ring-accent/30"
                 />
-                <span className="text-sm text-navy-600">Remember me</span>
+                <span className="text-sm text-navy-600">Stay signed in on this device</span>
               </label>
               <button type="button" className="text-sm text-accent hover:underline">
                 Forgot password?

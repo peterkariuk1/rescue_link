@@ -12,7 +12,8 @@ export function ActivityLogsPage() {
   const [roleFilter, setRoleFilter] = useState('');
   const [allLogs, setLogs] = useState<ActivityLog[]>([]);
   const [error, setError] = useState('');
-  useEffect(() => subscribeActivity(setLogs, (e) => setError(e.message)), []);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => subscribeActivity((items) => { setLogs(items); setLoading(false); }, (e) => { setError(e.message); setLoading(false); }), []);
 
   const logs = useMemo(() => {
     let list = allLogs;
@@ -74,7 +75,7 @@ export function ActivityLogsPage() {
                   <td className="px-4 py-3 text-sm font-medium text-navy-800">{l.user || 'Unknown user'}</td>
                   <td className="px-4 py-3 text-sm text-navy-600">{roleLabels[l.role]}</td>
                   <td className="px-4 py-3 text-sm font-medium text-navy-700">{l.action}</td>
-                  <td className="px-4 py-3 text-sm text-navy-500">{l.description}</td>
+                  <td className="px-4 py-3 text-sm text-navy-500">{l.description}{l.affected_id && <span className="block text-[10px] text-navy-300">Record: {l.affected_id}</span>}</td>
                   <td className="px-4 py-3 text-sm text-navy-400">{new Date(l.timestamp).toLocaleString()}</td>
                   <td className="px-4 py-3">
                     <Badge variant={l.status === 'success' ? 'success' : l.status === 'warning' ? 'warning' : l.status === 'error' ? 'danger' : 'info'}>
@@ -83,7 +84,7 @@ export function ActivityLogsPage() {
                   </td>
                 </tr>
               ))}
-              {logs.length === 0 && <tr><td colSpan={6} className="text-center py-12 text-sm text-navy-400">No activity found.</td></tr>}
+              {logs.length === 0 && <tr><td colSpan={6} className="text-center py-12 text-sm text-navy-400">{loading ? 'Loading activity…' : error ? 'Activity logs are unavailable.' : 'No activity found.'}</td></tr>}
             </tbody>
           </table>
         </div>

@@ -34,7 +34,7 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
       <div className="w-16 h-16 rounded-full bg-red-50 flex items-center justify-center mb-4">
         <AlertCircle size={28} className="text-red-500" />
       </div>
-      <h3 className="text-base font-semibold text-navy-950 mb-1">Something went wrong</h3>
+      <h3 className="text-base font-semibold text-navy-950 mb-1">We couldn’t load this information</h3>
       <p className="text-sm text-navy-400 max-w-sm mb-4">{message}</p>
       {onRetry && (
         <button className="btn-secondary" onClick={onRetry}>Try again</button>

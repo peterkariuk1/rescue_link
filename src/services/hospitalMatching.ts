@@ -26,7 +26,6 @@ export function matchHospitals(
   const maxDistance = Math.max(...distances);
 
   return measured.map(({ hospital, distance }) => {
-    const availableAmbulances = hospital.ambulances.filter((ambulance) => ambulance.status === 'available').length;
     const reasons: string[] = [];
     const levelThreshold = triage === 'pure_red' ? 4 : triage === 'orange_red' ? 3 : null;
     const levelFits = levelThreshold === null || hospital.level >= levelThreshold;
@@ -39,9 +38,7 @@ export function matchHospitals(
     for (const service of missingServices) reasons.push(`Required service unavailable: ${service}`);
 
     const bedsAvailable = hospital.available_beds > 0;
-    const ambulanceAvailable = availableAmbulances > 0;
     if (!bedsAvailable) reasons.push('No available beds are recorded.');
-    if (!ambulanceAvailable) reasons.push('No hospital ambulance is recorded as available.');
 
     const distanceScore = maxDistance === minDistance
       ? 100
@@ -67,11 +64,6 @@ export function matchHospitals(
         detail: `${hospital.available_beds} available of ${hospital.max_bed_capacity} recorded beds.`,
       },
       {
-        label: 'Hospital ambulance',
-        score: ambulanceAvailable ? 100 : 0,
-        detail: `${availableAmbulances} recorded as available.`,
-      },
-      {
         label: 'Distance',
         score: distanceScore,
         detail: 'Relative to the other active hospitals in this result set; this is straight-line distance, not a road route.',
@@ -86,8 +78,7 @@ export function matchHospitals(
       estimated_travel_time: 'Road estimate unavailable',
       required_services_available: missingServices.length === 0,
       available_beds: hospital.available_beds,
-      ambulances_available: availableAmbulances,
-      is_suitable: levelFits && missingServices.length === 0 && bedsAvailable && ambulanceAvailable,
+      is_suitable: levelFits && missingServices.length === 0 && bedsAvailable,
       reasons,
       match_percentage: matchPercentage,
       score_factors: scoreFactors,

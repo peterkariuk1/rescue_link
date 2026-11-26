@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
+    "test:registration": "node --experimental-strip-types --test tests/registrationValidation.test.mjs",
+    "test:rules": "firebase emulators:exec --project demo-rescue-link-rules --only firestore \"node --test tests/firestoreRules.test.mjs\"",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json"
   },
@@ -18,10 +20,12 @@
     "lucide-react": "^0.446.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^7.18.4"
+    "react-router-dom": "^7.18.4",
+    "react-phone-number-input": "^3.4.18"
   },
   "devDependencies": {
     "@eslint/js": "^9.9.1",
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@types/leaflet": "^1.9.23",
     "@types/react": "^18.3.5",
     "@types/react-dom": "^18.3.0",

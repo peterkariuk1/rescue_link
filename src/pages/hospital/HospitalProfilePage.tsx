@@ -85,7 +85,7 @@ export function HospitalProfilePage() {
           <div className="p-4 rounded-lg bg-accent/5 border border-accent/10 flex items-start gap-2">
             <ShieldCheck size={16} className="text-accent shrink-0 mt-0.5" />
             <p className="text-xs text-navy-500">
-              Hospital level, coordinates, and maximum capacity are read-only. Contact the Super Admin to modify these fields.
+              Hospital level, coordinates, and maximum capacity are read-only. Contact us if these details need to be updated.
             </p>
           </div>
         </div>

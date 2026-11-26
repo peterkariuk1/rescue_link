@@ -20,7 +20,6 @@ import { HospitalDashboard } from '@/pages/hospital/HospitalDashboard';
 import { HospitalProfilePage } from '@/pages/hospital/HospitalProfilePage';
 import { ServicesPage } from '@/pages/hospital/ServicesPage';
 import { BedAvailabilityPage } from '@/pages/hospital/BedAvailabilityPage';
-import { AmbulancesPage } from '@/pages/hospital/AmbulancesPage';
 
 const DispatchDashboard = lazy(() => import('@/pages/dispatch/DispatchDashboard').then((module) => ({ default: module.DispatchDashboard })));
 const EmergencyCasesPage = lazy(() => import('@/pages/dispatch/EmergencyCasesPage').then((module) => ({ default: module.EmergencyCasesPage })));
@@ -28,7 +27,6 @@ const NewEmergencyCasePage = lazy(() => import('@/pages/dispatch/NewEmergencyCas
 const HospitalMatchingPage = lazy(() => import('@/pages/dispatch/HospitalMatchingPage').then((module) => ({ default: module.HospitalMatchingPage })));
 const HospitalComparisonPage = lazy(() => import('@/pages/dispatch/HospitalComparisonPage').then((module) => ({ default: module.HospitalComparisonPage })));
 const HospitalConfirmationPage = lazy(() => import('@/pages/dispatch/HospitalConfirmationPage').then((module) => ({ default: module.HospitalConfirmationPage })));
-const AmbulanceAssignmentPage = lazy(() => import('@/pages/dispatch/AmbulanceAssignmentPage').then((module) => ({ default: module.AmbulanceAssignmentPage })));
 const ActiveDispatchesPage = lazy(() => import('@/pages/dispatch/ActiveDispatchesPage').then((module) => ({ default: module.ActiveDispatchesPage })));
 const DispatchNavigationPage = lazy(() => import('@/pages/dispatch/DispatchNavigationPage').then((module) => ({ default: module.DispatchNavigationPage })));
 const DispatchDetailsPage = lazy(() => import('@/pages/dispatch/DispatchDetailsPage').then((module) => ({ default: module.DispatchDetailsPage })));
@@ -37,7 +35,7 @@ const DispatchHistoryPage = lazy(() => import('@/pages/dispatch/DispatchHistoryP
 import type { UserRole } from '@/types';
 
 function ProtectedRoute({ children, roles }: { children: ReactNode; roles?: UserRole[] }) {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, associationStatus, associatedHospital, authError } = useAuth();
   const location = useLocation();
 
   if (isLoading) {
@@ -52,6 +50,9 @@ function ProtectedRoute({ children, roles }: { children: ReactNode; roles?: User
   }
 
   if (!user) {
+    if (authError) {
+      return <div className="min-h-screen flex items-center justify-center bg-bg p-6"><div className="card max-w-lg p-6 text-center"><Logo size="md" /><h1 className="mt-5 text-xl font-semibold text-navy-900">Sign-in check unavailable</h1><p className="mt-3 text-sm text-navy-600" role="alert">{authError}</p><button type="button" className="btn-primary mt-5" onClick={() => window.location.reload()}>Retry</button></div></div>;
+    }
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
@@ -59,7 +60,16 @@ function ProtectedRoute({ children, roles }: { children: ReactNode; roles?: User
     return <AccessDeniedPage />;
   }
 
-  return <>{children}</>;
+  if (user.role === 'healthpartner' && associationStatus !== 'ready') {
+    const message = associationStatus === 'missing'
+      ? 'Your approved account does not have a hospital association yet.'
+      : associationStatus === 'invalid'
+        ? 'Your hospital association could not be verified against the trusted hospital record.'
+        : 'The hospital association could not be loaded. Check your connection and reload this page.';
+    return <div className="min-h-screen flex items-center justify-center bg-bg p-6"><div className="card max-w-lg p-6 text-center"><Logo size="md" /><h1 className="mt-5 text-xl font-semibold text-navy-900">Health Partner association unavailable</h1><p className="mt-3 text-sm text-navy-600" role="alert">{message}</p>{associatedHospital && <p className="mt-2 text-sm text-navy-700">Associated partner: {associatedHospital.name}</p>}<p className="mt-2 text-xs text-navy-500">Ask a Super Admin to verify the hospital and account association.</p><button type="button" className="btn-primary mt-5" onClick={() => window.location.reload()}>Retry</button></div></div>;
+  }
+
+  return <>{authError && <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900" role="status">{authError}</div>}{children}</>;
 }
 
 function RoleRedirect() {
@@ -96,7 +106,6 @@ function AppRoutes() {
         <Route path="profile" element={<HospitalProfilePage />} />
         <Route path="services" element={<ServicesPage />} />
         <Route path="beds" element={<BedAvailabilityPage />} />
-        <Route path="ambulances" element={<AmbulancesPage />} />
       </Route>
 
       {/* Paramedic Dispatch routes */}
@@ -109,7 +118,6 @@ function AppRoutes() {
         <Route path="matching/:caseId" element={<HospitalMatchingPage />} />
         <Route path="compare/:caseId" element={<HospitalComparisonPage />} />
         <Route path="confirm/:caseId" element={<HospitalConfirmationPage />} />
-        <Route path="ambulance/:caseId" element={<AmbulanceAssignmentPage />} />
         <Route path="active" element={<ActiveDispatchesPage />} />
         <Route path="active/:caseId" element={<DispatchNavigationPage />} />
         <Route path="history" element={<DispatchHistoryPage />} />

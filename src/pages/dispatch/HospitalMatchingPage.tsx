@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { MapPin, BedDouble, Ambulance, Check, X, AlertCircle, ArrowLeft, GitCompare } from 'lucide-react';
+import { MapPin, BedDouble, Check, X, AlertCircle, ArrowLeft, GitCompare } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -133,10 +133,6 @@ export function HospitalMatchingPage() {
                     <div className="flex items-center gap-2">
                       <BedDouble size={14} className="text-navy-400" />
                       <div><p className="text-xs text-navy-400">Available Beds</p><p className="font-medium text-navy-700">{match.available_beds}</p></div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Ambulance size={14} className="text-navy-400" />
-                      <div><p className="text-xs text-navy-400">Ambulances</p><p className="font-medium text-navy-700">{match.ambulances_available} available</p></div>
                     </div>
                   </div>
                   {match.reasons.length > 0 && (

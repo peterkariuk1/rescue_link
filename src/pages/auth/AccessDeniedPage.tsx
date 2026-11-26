@@ -17,9 +17,9 @@ export function AccessDeniedPage() {
           <div className="w-16 h-16 rounded-full bg-red-50 flex items-center justify-center mx-auto mb-4">
             <ShieldAlert size={32} className="text-red-500" />
           </div>
-          <h2 className="text-2xl font-bold text-navy-950">Access Denied</h2>
+          <h2 className="text-2xl font-bold text-navy-950">This page isn’t available</h2>
           <p className="text-sm text-navy-400 mt-2">
-            You do not have permission to view this page. Your role may not include access to this section.
+            Your account can’t open this page. Return to your dashboard or sign in with another account.
           </p>
           {user && (
             <button

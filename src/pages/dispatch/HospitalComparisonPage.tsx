@@ -56,7 +56,6 @@ export function HospitalComparisonPage() {
       </div>
     )},
     { label: 'Bed Availability', render: (h: Hospital) => <span className="text-sm font-medium text-navy-700">{h.available_beds} / {h.max_bed_capacity}</span> },
-    { label: 'Ambulances', render: (h: Hospital) => <span className="text-sm text-navy-700">{h.ambulances.filter((a) => a.status === 'available').length} available</span> },
     { label: 'Facility Status', render: (h: Hospital) => <StatusBadge status={h.partner_status} /> },
   ];
 

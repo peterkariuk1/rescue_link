@@ -1,4 +1,4 @@
-import { Ambulance, BedDouble, Building2, Check, MapPin, Stethoscope } from 'lucide-react';
+import { BedDouble, Building2, Check, MapPin, Stethoscope } from 'lucide-react';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody } from '@/components/ui/Card';
@@ -44,7 +44,7 @@ export function HospitalMatchList({ matches, selectedHospitalId, onSelect, requi
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <div className="rounded-lg border border-navy-50 p-3">
                   <p className="flex items-center gap-1.5 text-xs text-navy-500"><MapPin size={13} />Straight-line distance</p>
                   <p className="mt-1 text-sm font-semibold text-navy-900">{match.distance_km} km</p>
@@ -52,10 +52,6 @@ export function HospitalMatchList({ matches, selectedHospitalId, onSelect, requi
                 <div className="rounded-lg border border-navy-50 p-3">
                   <p className="flex items-center gap-1.5 text-xs text-navy-500"><BedDouble size={13} />Available beds</p>
                   <p className="mt-1 text-sm font-semibold text-navy-900">{match.available_beds} / {match.hospital.max_bed_capacity}</p>
-                </div>
-                <div className="rounded-lg border border-navy-50 p-3">
-                  <p className="flex items-center gap-1.5 text-xs text-navy-500"><Ambulance size={13} />Available ambulances</p>
-                  <p className="mt-1 text-sm font-semibold text-navy-900">{match.ambulances_available}</p>
                 </div>
                 <div className="rounded-lg border border-navy-50 p-3">
                   <p className="flex items-center gap-1.5 text-xs text-navy-500"><Building2 size={13} />Location</p>
@@ -77,7 +73,7 @@ export function HospitalMatchList({ matches, selectedHospitalId, onSelect, requi
 
               <details className="rounded-lg bg-navy-50/50 px-3 py-2">
                 <summary className="cursor-pointer text-xs font-semibold text-navy-700">How this suitability score is calculated</summary>
-                <p className="mt-2 text-xs text-navy-500">The score is the equal-weight average of applicable checks below. It is a comparison aid, not a treatment or survival probability. Distance is ranked against the active hospitals shown here; service and resource values come from the current mock records.</p>
+                <p className="mt-2 text-xs text-navy-500">The score compares the recorded suitability checks. It is a comparison aid, not a treatment or survival probability. Distance is straight-line distance and does not predict travel time.</p>
                 <ul className="mt-2 grid gap-1 sm:grid-cols-2">
                   {match.score_factors.map((factor) => (
                     <li key={factor.label} className="text-xs text-navy-600">

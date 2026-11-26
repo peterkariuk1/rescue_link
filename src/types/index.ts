@@ -8,13 +8,6 @@ export type PartnerStatus = 'active' | 'suspended';
 
 export type ServiceStatus = 'available' | 'suspended';
 
-export type AmbulanceStatus =
-  | 'available'
-  | 'dispatched'
-  | 'on_mission'
-  | 'maintenance'
-  | 'unavailable';
-
 export type TriageCategory =
   | 'pure_red'
   | 'orange_red'
@@ -28,7 +21,6 @@ export type CaseStatus =
   | 'matching'
   | 'awaiting_confirmation'
   | 'hospital_confirmed'
-  | 'ambulance_assigned'
   | 'dispatched'
   | 'in_transit'
   | 'arrived'
@@ -40,7 +32,6 @@ export type NotificationType =
   | 'suspension'
   | 'service_change'
   | 'bed_alert'
-  | 'ambulance_update'
   | 'emergency'
   | 'matching'
   | 'system';
@@ -50,6 +41,8 @@ export interface User {
   full_name: string;
   email: string;
   phone: string;
+  phone_country_code?: string;
+  phone_national_number?: string;
   role: UserRole;
   status: ApprovalStatus;
   hospital_id?: string;
@@ -75,7 +68,6 @@ export interface Hospital {
   registration_date: string;
   admin_id?: string;
   services: HospitalService[];
-  ambulances: Ambulance[];
 }
 
 export interface HospitalService {
@@ -84,16 +76,6 @@ export interface HospitalService {
   name: string;
   description: string;
   status: ServiceStatus;
-  last_updated: string;
-}
-
-export interface Ambulance {
-  id: string;
-  hospital_id: string;
-  plate_number: string;
-  identifier: string;
-  type: string;
-  status: AmbulanceStatus;
   last_updated: string;
 }
 
@@ -120,7 +102,8 @@ export interface EmergencyCase {
   vitals?: PatientVitals;
   status: CaseStatus;
   assigned_hospital_id?: string;
-  assigned_ambulance_id?: string;
+  route_distance_km?: number;
+  estimated_arrival_minutes?: number;
   created_time: string;
   updated_time: string;
   timeline: TimelineEvent[];
@@ -176,7 +159,6 @@ export interface HospitalMatch {
   estimated_travel_time: string;
   required_services_available: boolean;
   available_beds: number;
-  ambulances_available: number;
   is_suitable: boolean;
   reasons: string[];
   match_percentage: number;

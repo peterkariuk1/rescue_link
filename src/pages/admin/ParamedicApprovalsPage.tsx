@@ -5,8 +5,8 @@ import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Modal, ConfirmDialog } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
-import { reviewApplication, subscribeUsers } from '@/services/adminFirebase';
-import type { User } from '@/types';
+import { reviewApplication, subscribeHospitals, subscribeUsers } from '@/services/adminFirebase';
+import type { Hospital, User } from '@/types';
 
 export function ParamedicApprovalsPage() {
   const { toast } = useToast();
@@ -16,9 +16,12 @@ export function ParamedicApprovalsPage() {
   const [confirmAction, setConfirmAction] = useState<{ user: User; action: string } | null>(null);
   const [roleFilter, setRoleFilter] = useState('');
   const [users, setUsers] = useState<User[]>([]);
+  const [hospitals, setHospitals] = useState<Hospital[]>([]);
   const [error, setError] = useState('');
   const [reviewNotes, setReviewNotes] = useState('');
-  useEffect(() => subscribeUsers(setUsers, (e) => setError(e.message)), []);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => subscribeUsers((items) => { setUsers(items); setLoading(false); }, (e) => { setError(e.message); setLoading(false); }), []);
+  useEffect(() => subscribeHospitals(setHospitals, (e) => setError(e.message)), []);
 
   const paramedics = useMemo(() => {
     let list = users.filter((u) => u.role === 'paramedic' || u.role === 'healthpartner');
@@ -103,7 +106,7 @@ export function ParamedicApprovalsPage() {
                 </tr>
               ))}
               {paramedics.length === 0 && (
-                <tr><td colSpan={7} className="text-center py-12 text-sm text-navy-400">No applications found.</td></tr>
+                <tr><td colSpan={7} className="text-center py-12 text-sm text-navy-400">{loading ? 'Loading applications…' : error ? 'Applications are unavailable.' : 'No applications found.'}</td></tr>
               )}
             </tbody>
           </table>
@@ -145,7 +148,7 @@ export function ParamedicApprovalsPage() {
               <div className="flex justify-between"><span className="text-sm text-navy-400">Email</span><span className="text-sm text-navy-800">{selectedUser.email}</span></div>
               <div className="flex justify-between"><span className="text-sm text-navy-400">Phone</span><span className="text-sm text-navy-800">{selectedUser.phone}</span></div>
               <div className="flex justify-between"><span className="text-sm text-navy-400">Role</span><span className="text-sm text-navy-800">{selectedUser.role === 'healthpartner' ? 'Health Partner' : 'Paramedic'}</span></div>
-              {selectedUser.requested_hospital_id && <div className="flex justify-between"><span className="text-sm text-navy-400">Requested partner ID</span><span className="text-sm text-navy-800">{selectedUser.requested_hospital_id}</span></div>}
+              {selectedUser.requested_hospital_id && <div className="flex justify-between"><span className="text-sm text-navy-400">Requested partner</span><span className="text-sm text-navy-800">{hospitals.find((h) => h.id === selectedUser.requested_hospital_id)?.name || selectedUser.requested_hospital_id}</span></div>}
               {selectedUser.application_notes && <div><span className="text-sm text-navy-400">Applicant notes</span><p className="text-sm text-navy-800 mt-1">{selectedUser.application_notes}</p></div>}
               <div><label className="label">Super Admin review notes</label><textarea className="input min-h-20" value={reviewNotes} onChange={(e) => setReviewNotes(e.target.value)} maxLength={1000} placeholder="Optional decision context" /></div>
               <div className="flex justify-between"><span className="text-sm text-navy-400">Professional Registration</span><span className="text-sm text-navy-800">{selectedUser.professional_registration || 'N/A'}</span></div>

@@ -1,13 +1,15 @@
 import { useState, useEffect, type ReactNode } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Building2, BedDouble, Stethoscope, Ambulance, Activity, Pencil } from 'lucide-react';
+import { Building2, BedDouble, Stethoscope, Ambulance, Activity, Pencil, Users, UserPlus, UserMinus } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
 import { MapPlaceholder } from '@/components/ui/MapPlaceholder';
-import { subscribeActivity, subscribeHospitals, updateHealthPartner } from '@/services/adminFirebase';
-import type { ActivityLog, Hospital } from '@/types';
+import { subscribeActivity, subscribeHospitals, subscribeUsers, updateHealthPartner, updateHospitalAdministrator } from '@/services/adminFirebase';
+import type { ActivityLog, Hospital, User } from '@/types';
 import { useToast } from '@/components/ui/Toast';
+import { LocationMap, type PatientLocation } from '@/components/dispatch/LocationMap';
+import { ConfirmDialog } from '@/components/ui/Modal';
 
 type Tab = 'overview' | 'services' | 'beds' | 'ambulances' | 'activity';
 
@@ -18,15 +20,16 @@ export function HospitalDetailsPage() {
   const [hospitals, setHospitals] = useState<Hospital[]>([]);
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [loadError, setLoadError] = useState('');
-  useEffect(() => subscribeHospitals(setHospitals, (e) => setLoadError(e.message)), []);
+  const [hospitalLoaded, setHospitalLoaded] = useState(false);
+  useEffect(() => subscribeHospitals((items) => { setHospitals(items); setHospitalLoaded(true); }, (e) => { setLoadError(e.message); setHospitalLoaded(true); }), []);
   useEffect(() => subscribeActivity(setLogs, (e) => setLoadError(e.message)), []);
   const hospital = hospitals.find((h) => h.id === id);
 
   if (!hospital) {
     return (
       <div>
-        <PageHeader title={loadError ? 'Unable to Load Health Partner' : 'Health Partner Not Found'} breadcrumbs={[{ label: 'Super Admin' }, { label: 'Health Partners', href: '/admin/hospitals' }]} />
-        <Card><CardBody><p className="text-sm text-navy-400 text-center py-8">{loadError || 'The Health Partner does not exist or is unavailable.'}</p></CardBody></Card>
+        <PageHeader title={loadError ? 'Unable to Load Health Partner' : hospitalLoaded ? 'Health Partner Not Found' : 'Loading Health Partner'} breadcrumbs={[{ label: 'Super Admin' }, { label: 'Health Partners', href: '/admin/hospitals' }]} />
+        <Card><CardBody><p className="text-sm text-navy-400 text-center py-8">{loadError || (hospitalLoaded ? 'The Health Partner does not exist or is unavailable.' : 'Loading live Health Partner details…')}</p></CardBody></Card>
       </div>
     );
   }
@@ -198,14 +201,31 @@ export function EditHospitalPage() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const [hospitals, setHospitals] = useState<Hospital[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [usersLoading, setUsersLoading] = useState(true);
+  const [userLoadError, setUserLoadError] = useState('');
+  const [selectedAdminId, setSelectedAdminId] = useState('');
+  const [associationAction, setAssociationAction] = useState<'save' | 'remove' | null>(null);
   useEffect(() => subscribeHospitals(setHospitals, (e) => setLoadError(e.message)), []);
+  useEffect(() => subscribeUsers((items) => { setUsers(items); setUsersLoading(false); }, (e) => { setUserLoadError(e.message); setUsersLoading(false); }), []);
   const hospital = hospitals.find((h) => h.id === id);
-  const [form, setForm] = useState({
-    name: '', level: '4', latitude: '', longitude: '', location: '', max_bed_capacity: '',
-  });
-  useEffect(() => { if (hospital) setForm({ name: hospital.name, level: String(hospital.level), latitude: String(hospital.latitude), longitude: String(hospital.longitude), location: hospital.location, max_bed_capacity: String(hospital.max_bed_capacity) }); }, [hospital?.id]);
+  const hospitalName = hospital?.name;
+  const hospitalLevel = hospital?.level;
+  const hospitalLatitude = hospital?.latitude;
+  const hospitalLongitude = hospital?.longitude;
+  const hospitalLocation = hospital?.location;
+  const hospitalCapacity = hospital?.max_bed_capacity;
+  const [form, setForm] = useState({ name: '', level: '4', location: '', max_bed_capacity: '' });
+  const [mapLocation, setMapLocation] = useState<PatientLocation | null>(null);
+  useEffect(() => {
+    if (hospitalName !== undefined && hospitalLevel !== undefined && hospitalLatitude !== undefined && hospitalLongitude !== undefined && hospitalLocation !== undefined && hospitalCapacity !== undefined) {
+      setForm({ name: hospitalName, level: String(hospitalLevel), location: hospitalLocation, max_bed_capacity: String(hospitalCapacity) });
+      setMapLocation({ latitude: hospitalLatitude, longitude: hospitalLongitude, address: hospitalLocation, accuracy: 'high' });
+    }
+  }, [hospitalName, hospitalLevel, hospitalLatitude, hospitalLongitude, hospitalLocation, hospitalCapacity]);
+  useEffect(() => setSelectedAdminId(hospital?.admin_id || ''), [hospital?.admin_id]);
 
   if (!hospital) {
     return <div><PageHeader title="Health Partner" /><Card><CardBody><p className="text-sm text-navy-400 text-center py-8">{loadError || 'Loading Health Partner details…'}</p></CardBody></Card></div>;
@@ -213,13 +233,28 @@ export function EditHospitalPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!mapLocation || !Number.isFinite(mapLocation.latitude) || !Number.isFinite(mapLocation.longitude)) {
+      toast('error', 'Select the hospital location on the map before saving.');
+      return;
+    }
     setSaving(true);
     try {
-      await updateHealthPartner(hospital.id, { name: form.name, level: Number(form.level), latitude: parseFloat(form.latitude), longitude: parseFloat(form.longitude), location: form.location, max_bed_capacity: parseInt(form.max_bed_capacity) });
+      await updateHealthPartner(hospital.id, { name: form.name, level: Number(form.level), latitude: mapLocation.latitude, longitude: mapLocation.longitude, location: form.location, max_bed_capacity: parseInt(form.max_bed_capacity) });
       toast('success', 'Health Partner details updated.');
       navigate(`/admin/hospitals/${hospital.id}`);
     } catch (e) { toast('error', e instanceof Error ? e.message : 'Unable to save Health Partner details.'); }
     finally { setSaving(false); }
+  };
+
+  const currentAdmin = users.find((user) => user.id === hospital.admin_id);
+  const eligibleAdmins = users.filter((user) => user.role === 'healthpartner' && ['approved', 'suspended'].includes(user.status) && !user.deleted && (!user.hospital_id || user.hospital_id === hospital.id));
+  const confirmAssociationChange = async () => {
+    const nextId = associationAction === 'remove' ? null : selectedAdminId || null;
+    try {
+      await updateHospitalAdministrator(hospital.id, nextId);
+      toast('success', nextId ? 'Health Partner administrator association updated.' : 'Health Partner administrator association removed.');
+      setAssociationAction(null);
+    } catch (cause) { toast('error', cause instanceof Error ? cause.message : 'Unable to update the association.'); }
   };
 
   return (
@@ -228,6 +263,7 @@ export function EditHospitalPage() {
         title="Edit Hospital"
         description={hospital.name}
         breadcrumbs={[{ label: 'Super Admin' }, { label: 'Health Partners', href: '/admin/hospitals' }, { label: hospital.name, href: `/admin/hospitals/${hospital.id}` }, { label: 'Edit' }]}
+        actions={<a href="#hospital-users" className="btn-secondary"><Users size={16} /> Manage Users</a>}
       />
       <Card className="max-w-2xl">
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
@@ -235,11 +271,22 @@ export function EditHospitalPage() {
             <div><label className="label">Hospital Name</label><input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
             <div><label className="label">Hospital Level</label><select className="input" value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value })}>{[2, 3, 4, 5, 6].map((l) => <option key={l} value={l}>Level {l}</option>)}</select></div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div><label className="label">Latitude</label><input type="number" step="any" className="input" value={form.latitude} onChange={(e) => setForm({ ...form, latitude: e.target.value })} /></div>
-            <div><label className="label">Longitude</label><input type="number" step="any" className="input" value={form.longitude} onChange={(e) => setForm({ ...form, longitude: e.target.value })} /></div>
+          <div>
+            <label className="label">Hospital location</label>
+            <LocationMap
+              value={mapLocation}
+              onChange={(point) => {
+                setMapLocation(point);
+                setForm((current) => ({ ...current, location: point.address || `Pinned location (${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)})` }));
+              }}
+              selectionLabel="Hospital location"
+              selectionHint="Search for the hospital, select a result, then tap the map or drag the pin to adjust its location."
+              heightClass="h-[300px]"
+              showMapErrors
+              showGeocoderAttribution
+            />
+            <div className="mt-3"><label className="label" htmlFor="hospital-location-address">Location description</label><input id="hospital-location-address" className="input" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></div>
           </div>
-          <div><label className="label">Location</label><input className="input" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></div>
           <div><label className="label">Maximum Bed Capacity</label><input type="number" className="input" value={form.max_bed_capacity} onChange={(e) => setForm({ ...form, max_bed_capacity: e.target.value })} /></div>
           <div className="flex items-center justify-end gap-3 pt-4">
             <button type="button" className="btn-secondary" onClick={() => navigate(`/admin/hospitals/${hospital.id}`)}>Cancel</button>
@@ -247,6 +294,38 @@ export function EditHospitalPage() {
           </div>
         </form>
       </Card>
+
+      <div id="hospital-users" className="mt-5 max-w-2xl scroll-mt-6"><Card>
+        <CardHeader><CardTitle>Associated Health Partner User</CardTitle></CardHeader>
+        <CardBody className="space-y-4">
+          <p className="text-sm text-navy-600">Assign one approved Health Partner account to administer this hospital. A user can only be associated with one hospital.</p>
+          {currentAdmin ? <div className="rounded-lg bg-navy-50 p-3"><p className="text-sm font-medium text-navy-900">{currentAdmin.full_name}</p><p className="mt-0.5 text-xs text-navy-500">{currentAdmin.email} · {currentAdmin.status}</p></div> : <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">No administrator is currently associated.</p>}
+          {userLoadError && <p className="text-sm text-red-700">Unable to load users: {userLoadError}</p>}
+          <div>
+            <label className="label" htmlFor="hospital-admin-user">Choose an existing Health Partner user</label>
+            <select id="hospital-admin-user" className="input" value={selectedAdminId} onChange={(event) => setSelectedAdminId(event.target.value)} disabled={usersLoading || !!userLoadError || hospital.partner_status === 'suspended'}>
+              <option value="">Select a user</option>
+              {eligibleAdmins.map((user) => <option key={user.id} value={user.id}>{user.full_name} · {user.email} · {user.status}</option>)}
+            </select>
+            {usersLoading && <p className="mt-1 text-xs text-navy-400">Loading eligible users…</p>}
+            {hospital.partner_status === 'suspended' && <p className="mt-1 text-xs text-amber-700">Resume this Health Partner before assigning a user.</p>}
+          </div>
+          <p className="text-xs text-navy-500">Changing or removing an approved user suspends their access until they are assigned again and restored by a Super Admin. Suspended users remain suspended when assigned.</p>
+          <div className="flex justify-end gap-2">
+            {hospital.admin_id && <button type="button" className="btn-secondary text-red-700" onClick={() => { setSelectedAdminId(''); setAssociationAction('remove'); }}><UserMinus size={16} /> Remove association</button>}
+            <button type="button" className="btn-primary" disabled={usersLoading || !!userLoadError || hospital.partner_status === 'suspended' || !selectedAdminId || selectedAdminId === (hospital.admin_id || '')} onClick={() => setAssociationAction('save')}><UserPlus size={16} /> Save association</button>
+          </div>
+        </CardBody>
+      </Card></div>
+      <ConfirmDialog
+        open={!!associationAction}
+        onClose={() => { setAssociationAction(null); setSelectedAdminId(hospital.admin_id || ''); }}
+        onConfirm={() => void confirmAssociationChange()}
+        title={associationAction === 'remove' ? 'Remove Hospital User' : 'Save Hospital User Association'}
+        message={associationAction === 'remove' ? 'Remove the current user from this hospital? An approved account will be suspended so it cannot retain access without an association.' : 'Change this hospital’s associated user? If the current administrator is approved, that account will be suspended until reassigned.'}
+        confirmLabel={associationAction === 'remove' ? 'Remove Association' : 'Save Association'}
+        variant={associationAction === 'save' ? 'primary' : 'danger'}
+      />
     </div>
   );
 }

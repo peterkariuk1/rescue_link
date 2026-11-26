@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Ambulance, Check, ChevronLeft, ChevronRight, HeartPulse, MapPin, Stethoscope } from 'lucide-react';
+import { Building2, Check, ChevronLeft, ChevronRight, HeartPulse, MapPin, Stethoscope } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody } from '@/components/ui/Card';
 import { Input, Textarea } from '@/components/ui/Input';
@@ -29,7 +29,7 @@ const workflowSteps = [
   { id: 1, label: 'Vitals', icon: HeartPulse },
   { id: 2, label: 'Priority', icon: Stethoscope },
   { id: 3, label: 'Location', icon: MapPin },
-  { id: 4, label: 'Hospital', icon: Ambulance },
+  { id: 4, label: 'Hospital', icon: Building2 },
   { id: 5, label: 'Start trip', icon: Check },
 ];
 
@@ -187,7 +187,7 @@ export function NewEmergencyCasePage() {
         status: 'new',
         timeline: [{ id: `t-${Date.now()}`, event: 'Case Created', timestamp: now, description: 'Emergency case registered by paramedic.' }],
       };
-      await startDispatch(caseData, selectedHospital.id, user.full_name);
+      await startDispatch({ ...caseData, route_distance_km: roadRoute ? roadRoute.distanceMeters / 1000 : undefined, estimated_arrival_minutes: roadRoute ? Math.ceil((roadRoute.distanceMeters / 1000 / 80) * 60) : undefined }, selectedHospital.id, { uid: user.id, name: user.full_name });
       toast('success', 'Trip started successfully.');
       navigate('/dispatch/active');
     } catch (cause) {
@@ -374,9 +374,8 @@ export function NewEmergencyCasePage() {
                 />
               </Suspense>
               {routeLoading && <p className="text-sm text-navy-600" role="status">Calculating driving route…</p>}
-              {routeError && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="status">{routeError} The map still shows the selected pickup and hospital. No route distance or travel time is estimated.</p>}
-              {roadRoute && <div className="grid grid-cols-2 gap-3 sm:max-w-md"><div className="rounded-lg bg-blue-50 p-3"><p className="text-xs text-blue-800">Road distance · OSRM</p><p className="mt-1 text-lg font-semibold text-blue-950">{formatDistance(roadRoute.distanceMeters)}</p></div><div className="rounded-lg bg-blue-50 p-3"><p className="text-xs text-blue-800">Estimated driving time</p><p className="mt-1 text-lg font-semibold text-blue-950">{formatDuration(roadRoute.durationSeconds)}</p></div></div>}
-              <p className="text-xs text-navy-400">Route geometry and estimates come from the configured OSRM routing service. The public project demo endpoint is for development, not a guaranteed production service. Map data © OpenStreetMap contributors.</p>
+              {routeError && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="status">The road distance and estimated arrival time are unavailable right now. You can still review the pickup and hospital.</p>}
+              {roadRoute && <div className="grid grid-cols-2 gap-3 sm:max-w-md"><div className="rounded-lg bg-blue-50 p-3"><p className="text-xs text-blue-800">Road distance</p><p className="mt-1 text-lg font-semibold text-blue-950">{formatDistance(roadRoute.distanceMeters)}</p></div><div className="rounded-lg bg-blue-50 p-3"><p className="text-xs text-blue-800">Estimated arrival</p><p className="mt-1 text-lg font-semibold text-blue-950">{formatDuration(Math.ceil((roadRoute.distanceMeters / 1000 / 80) * 60) * 60)}</p></div></div>}
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-lg bg-navy-50/60 p-3">
                   <p className="text-xs text-navy-500">Incident summary</p>

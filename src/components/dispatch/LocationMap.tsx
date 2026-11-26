@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Loader2, LocateFixed, MapPin, Search } from 'lucide-react';
@@ -27,6 +27,10 @@ interface LocationMapProps {
   route?: RoadRoute | null;
   currentPosition?: { latitude: number; longitude: number } | null;
   selectionEnabled?: boolean;
+  selectionLabel?: string;
+  selectionHint?: string;
+  showMapErrors?: boolean;
+  showGeocoderAttribution?: boolean;
 }
 
 interface SearchResult {
@@ -63,7 +67,7 @@ function markerIcon(kind: 'patient' | 'hospital') {
   });
 }
 
-export function LocationMap({ value, onChange, destination, heightClass = 'h-[360px]', selectionEnabled = true, route, currentPosition }: LocationMapProps) {
+export function LocationMap({ value, onChange, destination, heightClass = 'h-[360px]', selectionEnabled = true, selectionLabel = 'Patient pickup location', selectionHint = 'Choose a search result, tap the map, or drag the patient pin to refine the pickup point.', showMapErrors = false, showGeocoderAttribution = false, route, currentPosition }: LocationMapProps) {
   const mapNode = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const patientMarkerRef = useRef<L.Marker | null>(null);
@@ -80,6 +84,7 @@ export function LocationMap({ value, onChange, destination, heightClass = 'h-[36
   const [searching, setSearching] = useState(false);
   const [locating, setLocating] = useState(false);
   const [error, setError] = useState('');
+  const [mapError, setMapError] = useState('');
 
   useEffect(() => { onChangeRef.current = onChange; }, [onChange]);
   useEffect(() => { valueRef.current = value; }, [value]);
@@ -115,13 +120,17 @@ export function LocationMap({ value, onChange, destination, heightClass = 'h-[36
             onChangeRef.current({ ...current, address: result.display_name });
           }
         } catch {
-          // A picked coordinate remains valid even when address lookup is unavailable.
+          const current = valueRef.current;
+          if (showMapErrors && current && current.latitude === latitude && current.longitude === longitude) {
+            setError('Coordinates are selected, but an address could not be looked up. You can still use this map point.');
+          }
         }
       })();
     }, 450);
-  }, [waitForNominatim]);
+  }, [showMapErrors, waitForNominatim]);
 
   const selectPoint = useCallback((latitude: number, longitude: number, address: string, accuracy: string) => {
+    setError('');
     onChangeRef.current({ latitude, longitude, address, accuracy });
     mapRef.current?.setView([latitude, longitude], Math.max(mapRef.current.getZoom(), 15));
     if (!address) void reverseGeocode(latitude, longitude);
@@ -136,10 +145,11 @@ export function LocationMap({ value, onChange, destination, heightClass = 'h-[36
       const providers = await getMapProviderConfig();
       if (!active || !mapNode.current) return;
       map = L.map(mapNode.current, { zoomControl: true }).setView(NAirobiCenter, 12);
-      L.tileLayer(providers.tileUrl, {
+      const tiles = L.tileLayer(providers.tileUrl, {
         maxZoom: 19,
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
       }).addTo(map);
+      tiles.on('tileerror', () => setMapError('Map tiles could not be loaded. Check your connection or map provider settings; you can still select a location from search.'));
       map.on('click', (event: L.LeafletMouseEvent) => {
         if (selectionEnabled) selectPoint(event.latlng.lat, event.latlng.lng, '', 'high');
       });
@@ -149,7 +159,9 @@ export function LocationMap({ value, onChange, destination, heightClass = 'h-[36
       resizeTimer = window.setTimeout(() => map?.invalidateSize(), 100);
       setMapReady(true);
     };
-    void createMap();
+    void createMap().catch(() => {
+      if (active) setMapError('The map could not be loaded. Check your connection or map provider settings.');
+    });
     return () => {
       active = false;
       if (resizeTimer) window.clearTimeout(resizeTimer);
@@ -171,7 +183,7 @@ export function LocationMap({ value, onChange, destination, heightClass = 'h-[36
         patientMarkerRef.current = L.marker([value.latitude, value.longitude], {
           icon: markerIcon('patient'),
           draggable: selectionEnabled,
-          title: 'Patient pickup location',
+          title: selectionLabel,
         }).addTo(map);
         patientMarkerRef.current.on('dragend', () => {
           const point = patientMarkerRef.current?.getLatLng();
@@ -180,7 +192,7 @@ export function LocationMap({ value, onChange, destination, heightClass = 'h-[36
       } else {
         patientMarkerRef.current.setLatLng([value.latitude, value.longitude]);
       }
-      patientMarkerRef.current.bindPopup(popupContent('Patient', `${value.latitude.toFixed(5)}, ${value.longitude.toFixed(5)}`));
+      patientMarkerRef.current.bindPopup(popupContent(selectionLabel, `${value.latitude.toFixed(5)}, ${value.longitude.toFixed(5)}`));
     } else if (patientMarkerRef.current) {
       patientMarkerRef.current.remove();
       patientMarkerRef.current = null;
@@ -221,12 +233,11 @@ export function LocationMap({ value, onChange, destination, heightClass = 'h-[36
       marker.setLatLng([currentPosition.latitude, currentPosition.longitude]);
       marker.bindPopup(popupContent('Your location', `${currentPosition.latitude.toFixed(5)}, ${currentPosition.longitude.toFixed(5)}`));
     } else if (currentMarkerRef.current) { currentMarkerRef.current.remove(); currentMarkerRef.current = null; }
-  }, [mapReady, value, destination, selectionEnabled, selectPoint, route, currentPosition]);
+  }, [mapReady, value, destination, selectionEnabled, selectionLabel, selectPoint, route, currentPosition]);
 
-  const searchPlaces = async (event: FormEvent) => {
-    event.preventDefault();
+  const searchPlaces = async () => {
     const text = query.trim();
-    if (!text) return;
+    if (!text || searching) return;
     setError('');
     setResults([]);
     setSearching(true);
@@ -236,12 +247,30 @@ export function LocationMap({ value, onChange, destination, heightClass = 'h-[36
       const url = new URL(`${nominatimUrl}/search`);
       url.search = new URLSearchParams({ format: 'jsonv2', limit: '5', q: text }).toString();
       const response = await fetch(url);
-      if (!response.ok) throw new Error('Place search is unavailable. Try again or select the map directly.');
-      const found = await response.json() as SearchResult[];
+      if (!response.ok) {
+        throw new Error(response.status === 429
+          ? 'Place search is busy. Wait a moment and try again.'
+          : `Place search failed (HTTP ${response.status}). Try again or select the map directly.`);
+      }
+      let payload: unknown;
+      try { payload = await response.json(); }
+      catch { throw new Error('Place search returned unreadable data. Try again or select the map directly.'); }
+      if (!Array.isArray(payload)) throw new Error('Place search returned an unexpected response. Try again or select the map directly.');
+      const found = payload.filter((item): item is SearchResult => {
+        if (!item || typeof item !== 'object') return false;
+        const candidate = item as Partial<SearchResult>;
+        return typeof candidate.lat === 'string' && typeof candidate.lon === 'string'
+          && Number.isFinite(Number(candidate.lat)) && Number.isFinite(Number(candidate.lon))
+          && typeof candidate.display_name === 'string' && candidate.display_name.length > 0
+          && Number.isFinite(Number(candidate.place_id));
+      }).map((item) => ({ ...item, place_id: Number(item.place_id), lat: String(item.lat), lon: String(item.lon) }));
+      if (payload.length > 0 && found.length === 0) throw new Error('Place search returned location data in an unexpected format. Try again or select the map directly.');
       setResults(found);
       if (!found.length) setError('No matching places found. Try a nearby street, landmark, or locality.');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Place search failed. You can still select a point on the map.');
+      setError(cause instanceof Error && cause.message !== 'Failed to fetch'
+        ? cause.message
+        : 'Could not connect to place search. Check your connection or map provider settings, then try again.');
     } finally {
       setSearching(false);
     }
@@ -272,21 +301,27 @@ export function LocationMap({ value, onChange, destination, heightClass = 'h-[36
   };
 
   return (
-    <section className="space-y-3" aria-label="Patient location map">
+    <section className="space-y-3" aria-label={`${selectionLabel} map`}>
       {selectionEnabled && (
         <>
-          <form className="flex flex-col sm:flex-row gap-2" onSubmit={searchPlaces}>
+          <div className="flex flex-col sm:flex-row gap-2">
             <div className="relative flex-1">
               <Search size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-navy-400" />
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    void searchPlaces();
+                  }
+                }}
                 className="input pl-10"
                 placeholder="Search a street, landmark, or locality"
                 aria-label="Search for a location"
               />
             </div>
-            <Button type="submit" variant="secondary" disabled={searching || !query.trim()}>
+            <Button type="button" variant="secondary" onClick={() => void searchPlaces()} disabled={searching || !query.trim()}>
               {searching ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />}
               Search
             </Button>
@@ -294,7 +329,7 @@ export function LocationMap({ value, onChange, destination, heightClass = 'h-[36
               {locating ? <Loader2 size={16} className="animate-spin" /> : <LocateFixed size={16} />}
               Use my location
             </Button>
-          </form>
+          </div>
 
           {results.length > 0 && (
             <div className="rounded-lg border border-navy-100 bg-white divide-y divide-navy-50" aria-label="Search suggestions">
@@ -316,11 +351,13 @@ export function LocationMap({ value, onChange, destination, heightClass = 'h-[36
             </div>
           )}
 
-          <p className="text-xs text-navy-500">Choose a search result, tap the map, or drag the patient pin to refine the pickup point.</p>
+          <p className="text-xs text-navy-500">{selectionHint}</p>
           <p className="text-[11px] text-navy-400">This prototype sends map and place/address requests to public OpenStreetMap services. Do not use real confidential patient locations until an approved provider is configured. Never enter patient names, phone numbers, or medical details in search.</p>
+          {showGeocoderAttribution && <p className="text-[11px] text-navy-400">Place search and address data: © OpenStreetMap contributors (ODbL).</p>}
         </>
       )}
       {error && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800" role="status">{error}</p>}
+      {showMapErrors && mapError && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800" role="status">{mapError}</p>}
       <div ref={mapNode} className={`${heightClass} w-full overflow-hidden rounded-xl border border-navy-100 bg-navy-50`} />
       {value && (
         <div className="rounded-lg bg-navy-50/60 p-3 text-sm">

@@ -1,9 +1,10 @@
 import {
   arrayUnion,
   collection,
-  deleteField,
   doc,
   onSnapshot,
+  query,
+  where,
   runTransaction,
   serverTimestamp,
   updateDoc,
@@ -60,7 +61,6 @@ function hospitalFromDocument(id: string, data: DocumentData): Hospital {
     ...data,
     id,
     services: Array.isArray(data.services) ? data.services : [],
-    ambulances: Array.isArray(data.ambulances) ? data.ambulances : [],
     registration_date: iso(data.registration_date),
   } as Hospital;
 }
@@ -73,6 +73,14 @@ export function subscribeEmergencyCases(onData: (cases: EmergencyCase[]) => void
   }, (cause) => onError(cause));
 }
 
+export function subscribeHospitalCases(hospitalId: string, onData: (cases: EmergencyCase[]) => void, onError: (error: Error) => void): Unsubscribe {
+  return onSnapshot(query(collection(db, CASES), where('assigned_hospital_id', '==', hospitalId)), (snapshot) => {
+    const cases = snapshot.docs.map((item) => caseFromDocument(item.id, item.data()));
+    cases.sort((a, b) => Date.parse(b.created_time) - Date.parse(a.created_time));
+    onData(cases);
+  }, onError);
+}
+
 export function subscribeHospitals(onData: (hospitals: Hospital[]) => void, onError: (error: Error) => void): Unsubscribe {
   return onSnapshot(collection(db, HOSPITALS), (snapshot) => onData(snapshot.docs.map((item) => hospitalFromDocument(item.id, item.data()))), onError);
 }
@@ -81,7 +89,7 @@ export function subscribeEmergencyCase(caseId: string, onData: (emergencyCase: E
   return onSnapshot(doc(db, CASES, caseId), (snapshot) => onData(snapshot.exists() ? caseFromDocument(snapshot.id, snapshot.data()) : null), onError);
 }
 
-export async function startDispatch(data: Partial<EmergencyCase>, hospitalId: string, dispatcherName: string): Promise<string> {
+export async function startDispatch(data: Partial<EmergencyCase>, hospitalId: string, dispatcher: { uid: string; name: string }): Promise<string> {
   if (!Number.isFinite(data.patient_latitude) || !Number.isFinite(data.patient_longitude)) throw new Error('A valid patient location is required to start this trip.');
   const caseRef = doc(collection(db, CASES));
   const hospitalRef = doc(db, HOSPITALS, hospitalId);
@@ -104,7 +112,8 @@ export async function startDispatch(data: Partial<EmergencyCase>, hospitalId: st
       ...stripUndefined(data),
       id: caseRef.id,
       case_reference: caseReference,
-      dispatcher_name: data.dispatcher_name || dispatcherName,
+      dispatcher_name: data.dispatcher_name || dispatcher.name,
+      dispatcher_uid: dispatcher.uid,
       assigned_hospital_id: hospital.id,
       status: 'dispatched' as CaseStatus,
       call_received_time: data.call_received_time || now,
@@ -114,6 +123,14 @@ export async function startDispatch(data: Partial<EmergencyCase>, hospitalId: st
       timeline,
     };
     transaction.set(caseRef, record);
+    const recipients = [
+      { uid: dispatcher.uid, role: 'paramedic', title: 'Emergency trip started', message: `Trip ${caseReference} is underway.` },
+      ...(hospital.admin_id ? [{ uid: String(hospital.admin_id), role: 'healthpartner', title: 'New emergency incoming', message: `${caseReference} is on the way to ${hospital.name}.` }] : []),
+    ];
+    for (const recipient of recipients) {
+      const notificationRef = doc(db, 'notifications', `${caseRef.id}_${recipient.uid}_registered`);
+      transaction.set(notificationRef, { user_id: recipient.uid, role: recipient.role, case_id: caseRef.id, event_id: `${caseRef.id}:registered`, title: recipient.title, message: recipient.message, read: false, timestamp: serverTimestamp() });
+    }
   });
   return caseRef.id;
 }
@@ -143,41 +160,5 @@ export async function updateDispatchStatus(caseId: string, status: CaseStatus, d
 
 export async function updateDispatchVitals(caseId: string, vitals: PatientVitals): Promise<void> {
   return updateDispatchCase(caseId, { vitals });
-}
-
-export async function assignDispatchAmbulance(caseId: string, hospitalId: string, ambulanceId: string): Promise<void> {
-  const caseRef = doc(db, CASES, caseId);
-  const hospitalRef = doc(db, HOSPITALS, hospitalId);
-  await runTransaction(db, async (transaction) => {
-    const [caseSnapshot, hospitalSnapshot] = await Promise.all([transaction.get(caseRef), transaction.get(hospitalRef)]);
-    if (!caseSnapshot.exists() || !hospitalSnapshot.exists()) throw new Error('The case or hospital could not be found.');
-    const ambulances = Array.isArray(hospitalSnapshot.data().ambulances) ? hospitalSnapshot.data().ambulances : [];
-    const ambulance = ambulances.find((item: DocumentData) => item.id === ambulanceId);
-    if (!ambulance || ambulance.status !== 'available') throw new Error('That ambulance is no longer available. Refresh and try again.');
-    transaction.update(hospitalRef, { ambulances: ambulances.map((item: DocumentData) => item.id === ambulanceId ? { ...item, status: 'dispatched', last_updated: new Date().toISOString() } : item) });
-    transaction.update(caseRef, {
-      assigned_ambulance_id: ambulanceId,
-      status: 'ambulance_assigned',
-      updated_time: serverTimestamp(),
-      timeline: arrayUnion({ id: `event-${Date.now()}`, event: 'Ambulance Assigned', timestamp: new Date().toISOString(), description: `${ambulance.identifier || ambulanceId} assigned to case.` }),
-    });
-  });
-}
-
-export async function unassignDispatchAmbulance(caseId: string, hospitalId: string, ambulanceId: string): Promise<void> {
-  const caseRef = doc(db, CASES, caseId);
-  const hospitalRef = doc(db, HOSPITALS, hospitalId);
-  await runTransaction(db, async (transaction) => {
-    const [caseSnapshot, hospitalSnapshot] = await Promise.all([transaction.get(caseRef), transaction.get(hospitalRef)]);
-    if (!caseSnapshot.exists() || !hospitalSnapshot.exists()) throw new Error('The case or hospital could not be found.');
-    const ambulances = Array.isArray(hospitalSnapshot.data().ambulances) ? hospitalSnapshot.data().ambulances : [];
-    transaction.update(hospitalRef, { ambulances: ambulances.map((item: DocumentData) => item.id === ambulanceId ? { ...item, status: 'available', last_updated: new Date().toISOString() } : item) });
-    transaction.update(caseRef, {
-      assigned_ambulance_id: deleteField(),
-      status: 'hospital_confirmed',
-      updated_time: serverTimestamp(),
-      timeline: arrayUnion({ id: `event-${Date.now()}`, event: 'Ambulance Unassigned', timestamp: new Date().toISOString(), description: 'Ambulance was removed from this case.' }),
-    });
-  });
 }
 

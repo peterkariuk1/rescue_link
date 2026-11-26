@@ -1,8 +1,8 @@
 import { useMemo, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Building2, UserCheck, Ambulance, Siren, Activity,
-  ShieldAlert, TrendingUp, Plus, Eye, Clock,
+  Building2, UserCheck, Siren, Activity,
+  ShieldAlert, TrendingUp, Plus, Eye, Clock, Users,
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody, CardHeader, CardTitle } from '@/components/ui/Card';
@@ -17,9 +17,11 @@ export function SuperAdminDashboard() {
   const [cases, setCases] = useState<{ id: string; status: string }[]>([]);
   const [activity, setActivity] = useState<ActivityLog[]>([]);
   const [loadError, setLoadError] = useState('');
+  const [dashboardLoading, setDashboardLoading] = useState(true);
   useEffect(() => {
     const onError = (e: Error) => setLoadError(e.message);
-    const stops = [subscribeHospitals(setHospitals, onError), subscribeUsers(setUsers, onError), subscribeCases(setCases, onError), subscribeActivity(setActivity, onError)];
+    const onLoaded = <T,>(setter: (value: T) => void) => (value: T) => { setter(value); setDashboardLoading(false); };
+    const stops = [subscribeHospitals(onLoaded(setHospitals), onError), subscribeUsers(onLoaded(setUsers), onError), subscribeCases(onLoaded(setCases), onError), subscribeActivity(onLoaded(setActivity), onError)];
     return () => stops.forEach((stop) => stop());
   }, []);
   const paramedics = users.filter((u) => u.role === 'paramedic' || u.role === 'healthpartner');
@@ -29,10 +31,6 @@ export function SuperAdminDashboard() {
     activeHospitals: hospitals.filter((h) => h.partner_status === 'active').length,
     suspendedHospitals: hospitals.filter((h) => h.partner_status === 'suspended').length,
     pendingApprovals: paramedics.filter((p) => p.status === 'pending').length,
-    totalAmbulances: hospitals.reduce((acc, h) => acc + h.ambulances.length, 0),
-    availableAmbulances: hospitals.reduce(
-      (acc, h) => acc + h.ambulances.filter((a) => a.status === 'available').length, 0
-    ),
     activeCases: cases.filter((c) => !['completed', 'cancelled'].includes(c.status)).length,
   }), [hospitals, paramedics, cases]);
 
@@ -57,12 +55,12 @@ export function SuperAdminDashboard() {
         }
       />
       {loadError && <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">Some dashboard data is unavailable: {loadError}</div>}
+      {dashboardLoading && <p className="mb-4 text-sm text-navy-400">Loading live platform data…</p>}
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
         <KPICard label="Health Partners" value={stats.totalHospitals} icon={<Building2 size={20} />} color="navy" trend={`${stats.activeHospitals} active · ${stats.suspendedHospitals} suspended`} />
         <KPICard label="Pending Approvals" value={stats.pendingApprovals} icon={<UserCheck size={20} />} color="warning" trend="Paramedic registrations" />
-        <KPICard label="Total Ambulances" value={stats.totalAmbulances} icon={<Ambulance size={20} />} color="accent" trend={`${stats.availableAmbulances} available`} />
         <KPICard label="Active Emergency Cases" value={stats.activeCases} icon={<Siren size={20} />} color="danger" trend="Currently in progress" />
       </div>
 
@@ -128,6 +126,15 @@ export function SuperAdminDashboard() {
               <div>
                 <p className="text-sm font-medium text-navy-800">Review User Approvals</p>
                 <p className="text-xs text-navy-400">{stats.pendingApprovals} pending</p>
+              </div>
+            </Link>
+            <Link to="/admin/users" className="flex items-center gap-3 p-3 rounded-lg border border-navy-50 hover:bg-navy-50/30 transition-colors">
+              <div className="w-9 h-9 rounded-lg bg-accent/10 flex items-center justify-center">
+                <Users size={18} className="text-accent" />
+              </div>
+              <div>
+                <p className="text-sm font-medium text-navy-800">Manage Users</p>
+                <p className="text-xs text-navy-400">View accounts and access</p>
               </div>
             </Link>
             <Link to="/admin/hospitals" className="flex items-center gap-3 p-3 rounded-lg border border-navy-50 hover:bg-navy-50/30 transition-colors">
