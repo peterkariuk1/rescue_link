@@ -4,7 +4,6 @@ import { Building2, BedDouble, Stethoscope, Activity, Pencil, Users, UserPlus, U
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
-import { MapPlaceholder } from '@/components/ui/MapPlaceholder';
 import { subscribeActivity, subscribeHospitals, subscribeUsers, updateHealthPartner, updateHospitalAdministrator } from '@/services/adminFirebase';
 import type { ActivityLog, Hospital, User } from '@/types';
 import { useToast } from '@/components/ui/Toast';
@@ -42,6 +41,7 @@ export function HospitalDetailsPage() {
   ];
 
   const utilization = hospital.max_bed_capacity ? Math.round(((hospital.max_bed_capacity - hospital.available_beds) / hospital.max_bed_capacity) * 100) : 0;
+  const hasCoordinates = Number.isFinite(hospital.latitude) && Number.isFinite(hospital.longitude);
 
   return (
     <div>
@@ -83,7 +83,7 @@ export function HospitalDetailsPage() {
               <div className="flex justify-between"><span className="text-sm text-navy-400">Hospital Name</span><span className="text-sm font-medium text-navy-800">{hospital.name}</span></div>
               <div className="flex justify-between"><span className="text-sm text-navy-400">Level</span><span className="text-sm font-medium text-navy-800">Level {hospital.level}</span></div>
               <div className="flex justify-between"><span className="text-sm text-navy-400">Location</span><span className="text-sm font-medium text-navy-800">{hospital.location}</span></div>
-              <div className="flex justify-between"><span className="text-sm text-navy-400">Coordinates</span><span className="text-sm font-mono text-navy-800">{hospital.latitude.toFixed(4)}, {hospital.longitude.toFixed(4)}</span></div>
+              <div className="flex justify-between"><span className="text-sm text-navy-400">Coordinates</span><span className="text-sm font-mono text-navy-800">{hasCoordinates ? `${hospital.latitude.toFixed(4)}, ${hospital.longitude.toFixed(4)}` : 'Unavailable'}</span></div>
               <div className="flex justify-between"><span className="text-sm text-navy-400">Max Bed Capacity</span><span className="text-sm font-medium text-navy-800">{hospital.max_bed_capacity}</span></div>
               <div className="flex justify-between"><span className="text-sm text-navy-400">Available Beds</span><span className="text-sm font-medium text-navy-800">{hospital.available_beds}</span></div>
               <div className="flex justify-between"><span className="text-sm text-navy-400">Partner Status</span><StatusBadge status={hospital.partner_status} /></div>
@@ -93,12 +93,9 @@ export function HospitalDetailsPage() {
           <Card>
             <CardHeader><CardTitle>Location Preview</CardTitle></CardHeader>
             <CardBody>
-              <MapPlaceholder
-                latitude={hospital.latitude}
-                longitude={hospital.longitude}
-                markers={[{ lat: hospital.latitude, lon: hospital.longitude, label: hospital.name, type: 'hospital' }]}
-                height="h-72"
-              />
+              {hasCoordinates
+                ? <LocationMap value={{ latitude: hospital.latitude, longitude: hospital.longitude, address: hospital.location, accuracy: 'high' }} onChange={() => undefined} selectionEnabled={false} selectionLabel="Hospital location" heightClass="h-72" showMapErrors />
+                : <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Hospital coordinates are unavailable, so its map cannot be shown.</p>}
             </CardBody>
           </Card>
         </div>

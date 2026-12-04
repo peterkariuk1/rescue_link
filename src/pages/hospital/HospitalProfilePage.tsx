@@ -2,10 +2,10 @@ import { useAuth } from '@/context/AuthContext';
 import { ShieldCheck } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card, CardBody, CardHeader, CardTitle } from '@/components/ui/Card';
-import { MapPlaceholder } from '@/components/ui/MapPlaceholder';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
 import { usePartnerData } from '@/hooks/usePartnerData';
 import { DispatchDataState } from '@/components/dispatch/DispatchDataState';
+import { LocationMap } from '@/components/dispatch/LocationMap';
 
 export function HospitalProfilePage() {
   const { user } = useAuth();
@@ -22,6 +22,7 @@ export function HospitalProfilePage() {
   }
 
   const admin = user;
+  const hasCoordinates = Number.isFinite(hospital.latitude) && Number.isFinite(hospital.longitude);
 
   return (
     <div>
@@ -39,8 +40,8 @@ export function HospitalProfilePage() {
             <div className="flex justify-between"><span className="text-sm text-navy-400">Hospital Name</span><span className="text-sm font-medium text-navy-800">{hospital.name}</span></div>
             <div className="flex justify-between"><span className="text-sm text-navy-400">Hospital Level</span><Badge variant="info">Level {hospital.level}</Badge></div>
             <div className="flex justify-between"><span className="text-sm text-navy-400">Location</span><span className="text-sm font-medium text-navy-800">{hospital.location}</span></div>
-            <div className="flex justify-between"><span className="text-sm text-navy-400">Latitude</span><span className="text-sm font-mono text-navy-800">{hospital.latitude.toFixed(4)}°</span></div>
-            <div className="flex justify-between"><span className="text-sm text-navy-400">Longitude</span><span className="text-sm font-mono text-navy-800">{hospital.longitude.toFixed(4)}°</span></div>
+            <div className="flex justify-between"><span className="text-sm text-navy-400">Latitude</span><span className="text-sm font-mono text-navy-800">{hasCoordinates ? `${hospital.latitude.toFixed(4)}°` : 'Unavailable'}</span></div>
+            <div className="flex justify-between"><span className="text-sm text-navy-400">Longitude</span><span className="text-sm font-mono text-navy-800">{hasCoordinates ? `${hospital.longitude.toFixed(4)}°` : 'Unavailable'}</span></div>
             <div className="flex justify-between"><span className="text-sm text-navy-400">Max Bed Capacity</span><span className="text-sm font-medium text-navy-800">{hospital.max_bed_capacity}</span></div>
             <div className="flex justify-between"><span className="text-sm text-navy-400">Available Beds</span><span className="text-sm font-medium text-navy-800">{hospital.available_beds}</span></div>
             <div className="flex justify-between"><span className="text-sm text-navy-400">Partner Status</span><StatusBadge status={hospital.partner_status} /></div>
@@ -52,12 +53,9 @@ export function HospitalProfilePage() {
           <Card>
             <CardHeader><CardTitle>Location Preview</CardTitle></CardHeader>
             <CardBody>
-              <MapPlaceholder
-                latitude={hospital.latitude}
-                longitude={hospital.longitude}
-                markers={[{ lat: hospital.latitude, lon: hospital.longitude, label: hospital.name, type: 'hospital' }]}
-                height="h-56"
-              />
+              {hasCoordinates
+                ? <LocationMap value={{ latitude: hospital.latitude, longitude: hospital.longitude, address: hospital.location, accuracy: 'high' }} onChange={() => undefined} selectionEnabled={false} selectionLabel="Hospital location" heightClass="h-56" showMapErrors />
+                : <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Hospital coordinates are unavailable, so its map cannot be shown.</p>}
             </CardBody>
           </Card>
 

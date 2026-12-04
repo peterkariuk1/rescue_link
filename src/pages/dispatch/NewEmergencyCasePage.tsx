@@ -64,9 +64,7 @@ export function NewEmergencyCasePage() {
     oxygen_saturation: undefined,
     glasgow_coma_scale: undefined,
     blood_glucose: undefined,
-    additional_observations: '',
     time_recorded: new Date().toISOString(),
-    notes: '',
   });
   const [bloodPressure, setBloodPressure] = useState('');
   const [priority, setPriority] = useState<EmergencyPriority | null>(null);
@@ -125,7 +123,7 @@ export function NewEmergencyCasePage() {
     setSelectedHospitalId(match.hospital.id);
   };
 
-  const applyVoiceText = (text: string, appendTranscript: boolean) => {
+  const applyVoiceText = (text: string) => {
     const extracted = extractVitals(text);
     setVitals((current) => {
       const next = { ...current };
@@ -133,12 +131,6 @@ export function NewEmergencyCasePage() {
         const value = extracted[key];
         if (value !== undefined) next[key] = value;
       }
-      if (extracted.observations.length) {
-        const existing = current.additional_observations?.trim();
-        const additions = extracted.observations.filter((note) => !existing?.includes(note));
-        if (additions.length) next.additional_observations = [existing, ...additions].filter(Boolean).join('\n');
-      }
-      if (appendTranscript) next.notes = [current.notes?.trim(), `Voice transcript: ${text.trim()}`].filter(Boolean).join('\n');
       return next;
     });
     if (extracted.blood_pressure_systolic !== undefined && extracted.blood_pressure_diastolic !== undefined) {
@@ -246,9 +238,9 @@ export function NewEmergencyCasePage() {
               />
               <VoiceVitalsRecorder onTranscript={(text) => {
                 setVoiceTranscript((current) => [current.trim(), text].filter(Boolean).join('\n'));
-                applyVoiceText(text, true);
+                applyVoiceText(text);
               }} />
-              {voiceTranscript && <div className="space-y-2 rounded-lg border border-navy-100 p-3"><Textarea label="Recognized transcript (editable)" value={voiceTranscript} onChange={(event) => setVoiceTranscript(event.target.value)} rows={3} /><Button type="button" variant="secondary" size="sm" onClick={() => applyVoiceText(voiceTranscript, false)}>Apply transcript corrections to fields</Button><p className="text-xs text-navy-500">Only explicitly labeled measurements are extracted. Review and correct every value before continuing.</p></div>}
+              {voiceTranscript && <div className="space-y-2 rounded-lg border border-navy-100 p-3"><Textarea label="Recognized transcript (editable)" value={voiceTranscript} onChange={(event) => setVoiceTranscript(event.target.value)} rows={3} /><Button type="button" variant="secondary" size="sm" onClick={() => applyVoiceText(voiceTranscript)}>Apply transcript corrections to fields</Button><p className="text-xs text-navy-500">Only explicitly labeled measurements are extracted. Review and correct every value before continuing.</p></div>}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <Input label="Temperature" type="number" step="any" value={vitals.temperature ?? ''} onChange={(event) => setVitals({ ...vitals, temperature: event.target.value ? Number(event.target.value) : undefined })} suffix="°C" />
                 <Input label="Heart rate" type="number" value={vitals.heart_rate ?? ''} onChange={(event) => setVitals({ ...vitals, heart_rate: event.target.value ? Number(event.target.value) : undefined })} suffix="bpm" />
@@ -263,8 +255,6 @@ export function NewEmergencyCasePage() {
                 <Input label="Glasgow Coma Scale" type="number" min="3" max="15" value={vitals.glasgow_coma_scale ?? ''} onChange={(event) => setVitals({ ...vitals, glasgow_coma_scale: event.target.value ? Number(event.target.value) : undefined })} hint="3–15" />
                 <Input label="Blood glucose" type="number" value={vitals.blood_glucose ?? ''} onChange={(event) => setVitals({ ...vitals, blood_glucose: event.target.value ? Number(event.target.value) : undefined })} suffix="mg/dL" />
               </div>
-              <Textarea label="Additional observations (optional)" value={vitals.additional_observations || ''} onChange={(event) => setVitals({ ...vitals, additional_observations: event.target.value })} placeholder="Visible injuries or other observations" rows={2} />
-              <Textarea label="Vitals notes (optional)" value={vitals.notes || ''} onChange={(event) => setVitals({ ...vitals, notes: event.target.value })} placeholder="Additional notes about recorded measurements" rows={2} />
               {vitalsValidation.errors.length > 0 && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900" role="alert"><p className="font-semibold">Review invalid measurements</p><ul className="mt-1 list-inside list-disc">{vitalsValidation.errors.map((error) => <li key={error}>{error}</li>)}</ul></div>}
               {vitalsValidation.warnings.length > 0 && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950" role="alert"><p className="font-semibold">Clinical reference warning</p><ul className="mt-1 list-inside list-disc">{vitalsValidation.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul><p className="mt-2 text-xs">Reference: {CLINICAL_WARNING_SOURCE} This is not a diagnosis or treatment rule.</p><label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={warningsConfirmedFor === vitalsWarningSignature} onChange={(event) => setWarningsConfirmedFor(event.target.checked ? vitalsWarningSignature : '')} className="mt-1" /><span>I reviewed these values and want to continue.</span></label></div>}
               <p className="text-xs text-navy-500">Hard limits are data plausibility checks, not normal ranges. Patient age is not captured. Clinical flags only cover SpO₂ and temperature, for which the cited guideline specifies the same references for adults and children. Other age-dependent warning thresholds need approval from the responsible medical stakeholders.</p>
